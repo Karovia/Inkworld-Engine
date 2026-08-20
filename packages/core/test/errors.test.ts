@@ -25,4 +25,25 @@ describe('enumError', () => {
 
     expect(error.message).toContain('undefined')
   })
+
+  it('整句报错逐字等于规范格式', () => {
+    const error = enumError('kind', ENTITY_KINDS, 'character', '想描述人物请用 person。')
+
+    expect(error.message).toBe(
+      '`kind` 只接受 person / place / item / org / concept，你传的是 "character"。想描述人物请用 person。',
+    )
+  })
+
+  it('换字段名与枚举同样逐字吻合：字段名在开头且被反引号包住', () => {
+    const error = enumError(
+      'position',
+      ['systemTop', 'atDepth'],
+      'top',
+      '想贴到指定深度请用 atDepth。',
+    )
+
+    expect(error.message).toBe(
+      '`position` 只接受 systemTop / atDepth，你传的是 "top"。想贴到指定深度请用 atDepth。',
+    )
+  })
 })

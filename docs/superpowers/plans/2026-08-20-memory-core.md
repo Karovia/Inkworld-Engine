@@ -1111,12 +1111,37 @@ describe('filterVisible 砍掉不该出现的条目', () => {
     expect(visible.summaries.map((summary) => summary.coversToSeq)).toEqual([20])
   })
 
-  it('lore 只按 enabled 过滤，不受时序影响', () => {
+  it('lore 只按 enabled 过滤', () => {
+    // 时序无关性由类型保证：LoreEntry 不含 validFrom / validUntil 字段，
+    // 不是这条测试在管。断言必须比对 id —— 只断言长度的话，
+    // 把 enabled 判断取反（留下被停用的、砍掉启用的）仍然通过。
+    const enabledEntry = makeLore({ enabled: true })
+    const state = makeState({ lore: [enabledEntry, makeLore({ enabled: false })] })
+
+    expect(filterVisible(state, ensemble).lore.map((entry) => entry.id)).toEqual([
+      enabledEntry.id,
+    ])
+  })
+
+  it('边界不对称：validUntil 等于 atSeq 算已失效，而 turn.seq 等于 atSeq 算在场', () => {
+    // 这条专门钉住两种语义的差异，而非各自的单一语义。
+    // T6 的 assemble 要靠它决定「玩家刚提交的那一轮」在不在上下文里，
+    // 翻转任何一边都不会被其他测试发现 —— 因为别处的夹具数据都不踩边界。
+    const expiredExactly = makeFact({ validUntil: 50 })
+    const liveFact = makeFact({ validUntil: null })
     const state = makeState({
-      lore: [makeLore({ enabled: true }), makeLore({ enabled: false })],
+      facts: [expiredExactly, liveFact],
+      turns: [makeTurn({ seq: 50 })],
+      summaries: [makeSummary({ coversToSeq: 50 })],
     })
 
-    expect(filterVisible(state, ensemble).lore).toHaveLength(1)
+    const visible = filterVisible(state, ensemble)
+
+    // validUntil 是开区间右端：到第 50 句就不再成立
+    expect(visible.facts.map((fact) => fact.id)).toEqual([liveFact.id])
+    // 而轮次与摘要是「截至第 50 句为止的历史」，第 50 句本身在内
+    expect(visible.turns.map((turn) => turn.seq)).toEqual([50])
+    expect(visible.summaries.map((summary) => summary.coversToSeq)).toEqual([50])
   })
 })
 

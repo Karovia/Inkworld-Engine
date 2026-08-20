@@ -1459,6 +1459,16 @@ const budget: BudgetConfig = {
   shares: { recent: 0.5, memory: 0.25, summary: 0.15, lore: 0.1 },
 }
 
+/**
+ * 不留全局剩余的紧预算。用于观测「桶内截断」与「必选池挤占」本身 ——
+ * 用上面那个 budget 的话，溢出条目会被额度让渡补回来，就测不到截断了。
+ * （preflight 裁决 C1）
+ */
+const tight: BudgetConfig = {
+  total: 250,
+  shares: { recent: 0, memory: 1, summary: 0, lore: 0 },
+}
+
 let candidateId = 0
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
   candidateId += 1
@@ -1482,7 +1492,7 @@ describe('allocateBudget 的额度控制', () => {
   it('memory 桶额度为 250，第三条 100token 的条目被砍', () => {
     const items = [candidate(), candidate(), candidate()]
 
-    const result = allocateBudget(items, budget)
+    const result = allocateBudget(items, tight)
 
     expect(result.selected).toHaveLength(2)
     expect(result.dropped).toHaveLength(1)
@@ -1493,14 +1503,14 @@ describe('allocateBudget 的额度控制', () => {
     const keep = candidate({ order: 1, tokenCount: 200 })
     const cut = candidate({ order: 999, tokenCount: 200 })
 
-    const result = allocateBudget([cut, keep], budget)
+    const result = allocateBudget([cut, keep], tight)
 
     expect(result.selected.map((item) => item.id)).toEqual([keep.id])
     expect(result.dropped.map((item) => item.id)).toEqual([cut.id])
   })
 
   it('被砍条目记录桶名与原因，不静默丢弃', () => {
-    const result = allocateBudget([candidate({ tokenCount: 9999 })], budget)
+    const result = allocateBudget([candidate({ tokenCount: 9999 })], tight)
 
     expect(result.dropped[0]).toMatchObject({
       bucket: 'memory',
@@ -1513,7 +1523,7 @@ describe('allocateBudget 的必选池（验收条款 6）', () => {
   it('铁律永不被砍，即使远超总预算', () => {
     const rule = candidate({ bucket: 'hardRules', reason: 'hardRule', tokenCount: 99999 })
 
-    const result = allocateBudget([rule], budget)
+    const result = allocateBudget([rule], tight)
 
     expect(result.selected.map((item) => item.id)).toEqual([rule.id])
     expect(result.dropped).toEqual([])
@@ -1525,7 +1535,7 @@ describe('allocateBudget 的必选池（验收条款 6）', () => {
       candidate({ reason: 'always', tokenCount: 200 }),
     ]
 
-    const result = allocateBudget(pinned, budget)
+    const result = allocateBudget(pinned, tight)
 
     expect(result.dropped).toEqual([])
     expect(result.usage.memory.used).toBe(400)
@@ -1535,7 +1545,7 @@ describe('allocateBudget 的必选池（验收条款 6）', () => {
     const pinned = candidate({ reason: 'always', tokenCount: 250 })
     const triggered = candidate({ reason: 'keyword', tokenCount: 100 })
 
-    const result = allocateBudget([pinned, triggered], budget)
+    const result = allocateBudget([pinned, triggered], tight)
 
     expect(result.selected.map((item) => item.id)).toEqual([pinned.id])
     expect(result.dropped.map((item) => item.id)).toEqual([triggered.id])
@@ -2324,7 +2334,9 @@ describe('planCompression 的触发条件', () => {
 
     expect(plan.shouldCompress).toBe(true)
     expect(plan.reason).toBe('recentOverBudget')
-    expect(plan.turnSeqs).toEqual([1, 2, 3])
+    // 压掉最老两轮后剩 400 已落回 500 额度内，第三轮不必压 ——
+    // 多压一轮等于无谓地把原文降级成摘要，还多花一次调用。（preflight 裁决 C2）
+    expect(plan.turnSeqs).toEqual([1, 2])
     expect(plan.targetLevel).toBe(1)
   })
 
@@ -3187,7 +3199,7 @@ describe('checkHardRules', () => {
     const violations = checkHardRules('他掏出一把枪指着你。', [rule])
 
     expect(violations).toEqual([
-      { loreId: rule.id, rule: '本世界没有火器', matchedTerm: '枪', atIndex: 6 },
+      { loreId: rule.id, rule: '本世界没有火器', matchedTerm: '枪', atIndex: 5 },
     ])
   })
 
@@ -5913,7 +5925,7 @@ git commit -m "feat(runtime): 存档快照导出与 SillyTavern 世界书导入"
 **Interfaces:**
 - Produces:
   - `interface SyntheticOptions { turns: number; entityCount: number; seed: number }`
-  - `runSyntheticSession(options: SyntheticOptions): Promise<{ path: string; sessionId: number }>`
+  - `runSyntheticSession(options: SyntheticOptions): Promise<{ db: DatabaseSync; sessionId: number; path: string }>` —— 返回 db 句柄供指标查询，path 便于手动打开存档排查
   - `interface QualityMetrics { unresolvedConflicts: number; brokenProvenance: number; goldenHitRate: number; droppedAlways: number }`
   - `measureQuality(db, sessionId, goldenCases): QualityMetrics`
   - `interface GoldenCase { name: string; atSeq: number; input: string; mustRecall: { source: 'fact' | 'relation' | 'lore'; id: number }[] }`

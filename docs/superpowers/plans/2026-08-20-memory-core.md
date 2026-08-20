@@ -716,6 +716,7 @@ git commit -m "feat(core): 工作区骨架、共享类型与枚举错误生成�
 **Files:**
 - Create: `packages/core/src/tokens.ts`
 - Modify: `packages/core/src/index.ts`
+- Modify: `packages/core/tsconfig.json`（`compilerOptions` 加 `"types": []`，见 Step 4 下方说明）
 - Test: `packages/core/test/purity.test.ts`
 - Test: `packages/core/test/tokens.test.ts`
 
@@ -753,6 +754,23 @@ const FORBIDDEN = [
   '@inkworld/runtime',
 ]
 
+/**
+ * 内核禁止使用的非确定性来源。
+ *
+ * 只扫 import 是不够的：`Date.now()` / `Math.random()` / `process.env`
+ * 都是全局可达的，没有 import 语句可扫，而它们恰恰是
+ * 「相同输入必得相同输出、不读时钟不读随机数」这条约束的主要违反方式。
+ * 需要当前时间或随机时，由调用方作为参数传入。
+ */
+const FORBIDDEN_NONDETERMINISM = [
+  'Date.now(',
+  'new Date(',
+  'Math.random(',
+  'process.env',
+  'process.hrtime',
+  'performance.now(',
+]
+
 function collectSourceFiles(directory: string): string[] {
   const found: string[] = []
   for (const name of readdirSync(directory)) {
@@ -778,14 +796,31 @@ describe('内核纯度', () => {
     expect(offenders).toEqual([])
   })
 
+  it.each(FORBIDDEN_NONDETERMINISM)('没有任何文件使用 %s', (forbidden) => {
+    const offenders = files.filter((file) => readFileSync(file, 'utf8').includes(forbidden))
+    expect(offenders).toEqual([])
+  })
+
   it('只依赖 js-tiktoken 一个外部包', () => {
     const manifest = JSON.parse(readFileSync('packages/core/package.json', 'utf8')) as {
       dependencies?: Record<string, string>
     }
     expect(Object.keys(manifest.dependencies ?? {})).toEqual(['js-tiktoken'])
   })
+
+  it('core 的 tsconfig 设了 types: []，让 process 之类的全局在类型层面就不可达', () => {
+    const config = JSON.parse(readFileSync('packages/core/tsconfig.json', 'utf8')) as {
+      compilerOptions?: { types?: string[] }
+    }
+    expect(config.compilerOptions?.types).toEqual([])
+  })
 })
 ```
+
+> **`types: []` 是比字符串扫描更强的闸门。** 上面那组扫描是文本匹配，绕过它很容易（`globalThis.Math.random()`、拼接出的属性名）。而在 `packages/core/tsconfig.json` 的 `compilerOptions` 里加 `"types": []` 会把 `@types/node` 从内核源码的类型环境里摘掉 —— `process.env` 直接变成类型错误，`tsc` 拦得住。
+>
+> 这不影响测试：测试走的是根 `tsconfig.test.json`，那里保留了 node 类型（`purity.test.ts` 自己就要读文件系统）。也不影响 `js-tiktoken`，它自带类型声明、不依赖 node 全局。
+
 
 `packages/core/test/tokens.test.ts`：
 

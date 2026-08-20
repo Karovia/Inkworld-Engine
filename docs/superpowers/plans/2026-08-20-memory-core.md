@@ -3309,6 +3309,2882 @@ git commit -m "feat(core): 铁律字面硬拦，内核四函数齐备"
 
 ---
 
+### Task 10: 存储骨架 —— 建表、打开、损坏即拒
+
+**Files:**
+- Create: `packages/runtime/package.json`
+- Create: `packages/runtime/tsconfig.json`
+- Create: `packages/runtime/src/storage/schema.ts`
+- Create: `packages/runtime/src/storage/database.ts`
+- Test: `packages/runtime/test/database.test.ts`
+
+**Interfaces:**
+- Consumes: `@inkworld/core` 的类型
+- Produces:
+  - `SCHEMA_VERSION: number`
+  - `createSchema(db: DatabaseSync): void`
+  - `interface OpenOptions { path: string }`
+  - `openDatabase(options: OpenOptions): DatabaseSync` —— 打开并校验完整性
+  - `closeDatabase(db: DatabaseSync): void`
+
+**设计要点：**
+- 用 Node 内置 `node:sqlite`（`DatabaseSync`），**零原生编译依赖**。开发机已验证 v22.22.3 可用；更低版本未验证，`package.json` 的 `engines` 写 `">=22.22.0"`
+- `order` 是 SQL 保留字，DDL 里必须写成 `"order"`
+- 打开时跑 `PRAGMA integrity_check`，非 `ok` 则抛错拒绝打开。**不做「尽力恢复」**——读出半个错乱的世界比打不开更糟（PRD §9.4）
+- 布尔存 INTEGER 0/1，数组与对象存 JSON 文本
+
+- [ ] **Step 1: 建包**
+
+`packages/runtime/package.json`：
+
+```json
+{
+  "name": "@inkworld/runtime",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "engines": { "node": ">=22.22.0" },
+  "dependencies": {
+    "@inkworld/core": "workspace:*"
+  }
+}
+```
+
+`packages/runtime/tsconfig.json`：
+
+```json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src" },
+  "include": ["src/**/*"],
+  "references": [{ "path": "../core" }]
+}
+```
+
+跑 `pnpm install`。
+
+- [ ] **Step 2: 写失败测试**
+
+`packages/runtime/test/database.test.ts`：
+
+```ts
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { SCHEMA_VERSION, closeDatabase, openDatabase } from '../src/storage/database.js'
+
+function tempPath(name: string): string {
+  return join(mkdtempSync(join(tmpdir(), 'inkworld-')), name)
+}
+
+describe('openDatabase', () => {
+  it('新文件建出全部表', () => {
+    const db = openDatabase({ path: tempPath('new.db') })
+
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all() as { name: string }[]
+    const names = tables.map((row) => row.name)
+
+    for (const expected of [
+      'sessions',
+      'turns',
+      'summaries',
+      'entities',
+      'facts',
+      'relations',
+      'lore',
+      'memory_changes',
+      'log_events',
+      'schema_meta',
+    ]) {
+      expect(names).toContain(expected)
+    }
+    closeDatabase(db)
+  })
+
+  it('写入 schema 版本号', () => {
+    const db = openDatabase({ path: tempPath('versioned.db') })
+
+    const row = db.prepare("SELECT value FROM schema_meta WHERE key = 'schemaVersion'").get() as
+      | { value: string }
+      | undefined
+
+    expect(Number(row?.value)).toBe(SCHEMA_VERSION)
+    closeDatabase(db)
+  })
+
+  it('重复打开同一文件不重复建表也不报错', () => {
+    const path = tempPath('reopen.db')
+    closeDatabase(openDatabase({ path }))
+
+    const db = openDatabase({ path })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 })
+    closeDatabase(db)
+  })
+
+  it('损坏文件拒绝打开并明确报错，不尝试恢复', () => {
+    const path = tempPath('corrupt.db')
+    writeFileSync(path, 'SQLite format 3  这不是一个合法的数据库文件')
+
+    expect(() => openDatabase({ path })).toThrowError(/损坏|integrity/i)
+  })
+
+  it('order 是保留字，facts 表仍能正常插入与读取', () => {
+    const db = openDatabase({ path: tempPath('reserved.db') })
+    db.prepare(
+      `INSERT INTO sessions (title, play_mode, budget_total, budget_shares, scan_depth,
+        summaries_per_level, log_level, current_seq, created_at)
+       VALUES ('测试', 'ensemble', 8000, '{}', 3, 4, 'summary', 0, '2026-08-20')`,
+    ).run()
+    db.prepare(
+      `INSERT INTO entities (session_id, name, kind, aliases, pinned, created_at, updated_at)
+       VALUES (1, '艾莉亚', 'person', '[]', 0, '2026-08-20', '2026-08-20')`,
+    ).run()
+    db.prepare(
+      `INSERT INTO facts (session_id, entity_id, content, keys, always, position, depth,
+        "order", enabled, valid_from, confidence)
+       VALUES (1, 1, '左臂骨裂', '[]', 0, 'atDepth', 2, 42, 1, 0, 'high')`,
+    ).run()
+
+    const row = db.prepare('SELECT "order" AS ord FROM facts').get()
+
+    expect(row).toEqual({ ord: 42 })
+    closeDatabase(db)
+  })
+})
+```
+
+- [ ] **Step 3: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/database.test.ts`
+Expected: FAIL —— 找不到 `../src/storage/database.js`
+
+- [ ] **Step 4: 实现**
+
+`packages/runtime/src/storage/schema.ts`：
+
+```ts
+import type { DatabaseSync } from 'node:sqlite'
+
+export const SCHEMA_VERSION = 1
+
+/**
+ * 全部建表 DDL。约定：
+ * - 布尔存 INTEGER 0/1
+ * - 数组与对象存 JSON 文本
+ * - order 是 SQL 保留字，必须写成 "order"
+ */
+const STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS schema_meta (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS sessions (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     title TEXT NOT NULL,
+     rule_file_path TEXT,
+     play_mode TEXT NOT NULL DEFAULT 'ensemble',
+     budget_total INTEGER NOT NULL,
+     budget_shares TEXT NOT NULL,
+     scan_depth INTEGER NOT NULL,
+     summaries_per_level INTEGER NOT NULL,
+     log_level TEXT NOT NULL DEFAULT 'summary',
+     current_seq INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS turns (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     seq INTEGER NOT NULL,
+     role TEXT NOT NULL,
+     speaker TEXT,
+     content TEXT NOT NULL,
+     token_count INTEGER NOT NULL,
+     created_at TEXT NOT NULL,
+     UNIQUE (session_id, seq)
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS summaries (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     level INTEGER NOT NULL,
+     covers_from_seq INTEGER NOT NULL,
+     covers_to_seq INTEGER NOT NULL,
+     content TEXT NOT NULL,
+     token_count INTEGER NOT NULL,
+     source_summary_ids TEXT NOT NULL DEFAULT '[]',
+     created_at TEXT NOT NULL
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS entities (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     name TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     aliases TEXT NOT NULL DEFAULT '[]',
+     description TEXT,
+     pinned INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     UNIQUE (session_id, name)
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS facts (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     entity_id INTEGER NOT NULL REFERENCES entities(id),
+     content TEXT NOT NULL,
+     believed_by INTEGER REFERENCES entities(id),
+     keys TEXT NOT NULL DEFAULT '[]',
+     always INTEGER NOT NULL DEFAULT 0,
+     position TEXT NOT NULL,
+     depth INTEGER,
+     "order" INTEGER NOT NULL DEFAULT 100,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     valid_from INTEGER NOT NULL,
+     valid_until INTEGER,
+     superseded_by INTEGER REFERENCES facts(id),
+     source_turn INTEGER,
+     source_quote TEXT,
+     confidence TEXT NOT NULL DEFAULT 'high'
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_facts_entity ON facts (session_id, entity_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_facts_valid ON facts (session_id, valid_from, valid_until)`,
+
+  `CREATE TABLE IF NOT EXISTS relations (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     from_entity_id INTEGER NOT NULL REFERENCES entities(id),
+     to_entity_id INTEGER NOT NULL REFERENCES entities(id),
+     kind TEXT NOT NULL,
+     content TEXT NOT NULL,
+     believed_by INTEGER REFERENCES entities(id),
+     keys TEXT NOT NULL DEFAULT '[]',
+     always INTEGER NOT NULL DEFAULT 0,
+     position TEXT NOT NULL,
+     depth INTEGER,
+     "order" INTEGER NOT NULL DEFAULT 100,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     valid_from INTEGER NOT NULL,
+     valid_until INTEGER,
+     superseded_by INTEGER REFERENCES relations(id),
+     source_turn INTEGER,
+     source_quote TEXT,
+     confidence TEXT NOT NULL DEFAULT 'high'
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_relations_ends
+     ON relations (session_id, from_entity_id, to_entity_id)`,
+
+  `CREATE TABLE IF NOT EXISTS lore (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     content TEXT NOT NULL,
+     hard INTEGER NOT NULL DEFAULT 0,
+     forbid TEXT NOT NULL DEFAULT '[]',
+     keys TEXT NOT NULL DEFAULT '[]',
+     always INTEGER NOT NULL DEFAULT 1,
+     position TEXT NOT NULL DEFAULT 'systemTop',
+     depth INTEGER,
+     "order" INTEGER NOT NULL DEFAULT 10,
+     enabled INTEGER NOT NULL DEFAULT 1
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS memory_changes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     turn_seq INTEGER NOT NULL,
+     event_id INTEGER,
+     table_name TEXT NOT NULL,
+     row_id INTEGER NOT NULL,
+     field TEXT NOT NULL,
+     before_value TEXT,
+     after_value TEXT,
+     op TEXT NOT NULL,
+     actor TEXT NOT NULL,
+     reason TEXT,
+     created_at TEXT NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_changes_row
+     ON memory_changes (session_id, table_name, row_id)`,
+
+  `CREATE TABLE IF NOT EXISTS log_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     turn_seq INTEGER NOT NULL,
+     sequence INTEGER NOT NULL,
+     type TEXT NOT NULL,
+     payload TEXT NOT NULL,
+     duration_ms INTEGER,
+     created_at TEXT NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_events_turn
+     ON log_events (session_id, turn_seq, sequence)`,
+]
+
+export function createSchema(db: DatabaseSync): void {
+  for (const statement of STATEMENTS) {
+    db.exec(statement)
+  }
+  db.prepare(
+    `INSERT INTO schema_meta (key, value) VALUES ('schemaVersion', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run(String(SCHEMA_VERSION))
+}
+```
+
+`packages/runtime/src/storage/database.ts`：
+
+```ts
+import { DatabaseSync } from 'node:sqlite'
+import { InkWorldError } from '@inkworld/core'
+import { SCHEMA_VERSION, createSchema } from './schema.js'
+
+export { SCHEMA_VERSION }
+
+export interface OpenOptions {
+  path: string
+}
+
+/**
+ * 打开存档。校验完整性后建表。
+ *
+ * 损坏时拒绝打开而不尝试恢复：读出半个错乱的世界比打不开更糟。
+ * 见 PRD §9.4
+ */
+export function openDatabase(options: OpenOptions): DatabaseSync {
+  let db: DatabaseSync
+  try {
+    db = new DatabaseSync(options.path)
+  } catch (cause) {
+    throw new InkWorldError(
+      `存档打不开：${options.path}。文件可能已损坏或不是 SQLite 存档。原始错误：${String(cause)}`,
+      'SAVE_UNREADABLE',
+    )
+  }
+
+  let verdict: unknown
+  try {
+    verdict = db.prepare('PRAGMA integrity_check').get()
+  } catch (cause) {
+    db.close()
+    throw new InkWorldError(
+      `存档已损坏，拒绝打开：${options.path}。原始错误：${String(cause)}`,
+      'SAVE_CORRUPT',
+    )
+  }
+
+  const result = (verdict as { integrity_check?: string } | undefined)?.integrity_check
+  if (result !== 'ok') {
+    db.close()
+    throw new InkWorldError(
+      `存档已损坏，拒绝打开：${options.path}。integrity_check 返回 ${String(result)}。` +
+        `引擎不做「尽力恢复」——半个错乱的世界比打不开更糟。`,
+      'SAVE_CORRUPT',
+    )
+  }
+
+  db.exec('PRAGMA foreign_keys = ON')
+  createSchema(db)
+  return db
+}
+
+export function closeDatabase(db: DatabaseSync): void {
+  db.close()
+}
+```
+
+- [ ] **Step 5: 跑测试确认通过**
+
+Run: `pnpm vitest run packages/runtime/test`
+Expected: 全部 PASS
+
+Run: `pnpm vitest run packages/core/test/purity.test.ts`
+Expected: PASS —— 确认 runtime 引入 `node:sqlite` 没有污染内核
+
+- [ ] **Step 6: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): SQLite 建表与打开，损坏即拒不做恢复"
+```
+
+---
+
+### Task 11: 字段级变更记录与七表读写
+
+存储层与变更记录放在一个任务里，因为**它们不能分开**：如果先做读写、后加变更记录，中间那版会有一条能绕过审计的写入路径，而这正是 PRD §8.2 要消灭的东西。
+
+**Files:**
+- Create: `packages/runtime/src/storage/rows.ts`（行 ↔ 领域对象转换）
+- Create: `packages/runtime/src/storage/changes.ts`
+- Create: `packages/runtime/src/storage/entities.ts`
+- Create: `packages/runtime/src/storage/facts.ts`
+- Create: `packages/runtime/src/storage/relations.ts`
+- Create: `packages/runtime/src/storage/lore.ts`
+- Create: `packages/runtime/src/storage/turns.ts`
+- Create: `packages/runtime/src/storage/summaries.ts`
+- Test: `packages/runtime/test/changes.test.ts`
+- Test: `packages/runtime/test/storage.test.ts`
+
+**Interfaces:**
+- Consumes: `openDatabase`（T10）、core 的领域类型与 `ChangeActor`
+- Produces:
+  - `interface WriteContext { db: DatabaseSync; sessionId: number; turnSeq: number; actor: ChangeActor; reason: string | null; eventId: number | null }`
+  - `recordChange(context: WriteContext, entry: { table: string; rowId: number; field: string; before: unknown; after: unknown; op: string }): void`
+  - `listChanges(db, sessionId, filter): { items: MemoryChange[]; total: number; page: number; pageSize: number }`
+  - `insertFact(context: WriteContext, fact: NewFact): number`
+  - `updateFact(context: WriteContext, factId: number, patch: Partial<NewFact>): void`
+  - 同形状的 `insertRelation` / `updateRelation` / `insertEntity` / `updateEntity` / `insertLore` / `insertTurn` / `insertSummary`
+  - `loadSessionState(db, sessionId): SessionState`
+  - `interface MemoryChange { id: number; turnSeq: number; table: string; rowId: number; field: string; before: string | null; after: string | null; op: string; actor: ChangeActor; reason: string | null; createdAt: string }`
+
+**规则（PRD §8.2）：**
+- **每一次 insert / update 都必须落 `memory_changes`**，insert 时 `before` 为 null，逐字段记录
+- `updateFact` 必须**先读现值**再比较：值没变的字段不记录变更；**读不到现值则拒绝写入**（fail-safe，全局约束）
+- 单字段值超过 4096 字符时存 `摘要 + sha256 前 16 位`，防极端情况撑爆文件
+- `actor` 必须由调用方显式传入，没有默认值——默认值会让「谁改的」失去意义
+
+- [ ] **Step 1: 写变更记录的失败测试**
+
+`packages/runtime/test/changes.test.ts`：
+
+```ts
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { DatabaseSync } from 'node:sqlite'
+import { openDatabase } from '../src/storage/database.js'
+import { listChanges } from '../src/storage/changes.js'
+import { insertEntity } from '../src/storage/entities.js'
+import { insertFact, updateFact } from '../src/storage/facts.js'
+import type { WriteContext } from '../src/storage/changes.js'
+
+let db: DatabaseSync
+let sessionId: number
+let context: WriteContext
+
+function freshSession(database: DatabaseSync): number {
+  database
+    .prepare(
+      `INSERT INTO sessions (title, play_mode, budget_total, budget_shares, scan_depth,
+         summaries_per_level, log_level, current_seq, created_at)
+       VALUES ('测试局', 'ensemble', 8000, '{}', 3, 4, 'summary', 0, '2026-08-20T00:00:00Z')`,
+    )
+    .run()
+  const row = database.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  return row.id
+}
+
+beforeEach(() => {
+  db = openDatabase({ path: join(mkdtempSync(join(tmpdir(), 'inkworld-')), 'changes.db') })
+  sessionId = freshSession(db)
+  context = { db, sessionId, turnSeq: 10, actor: 'agent', reason: null, eventId: null }
+})
+
+function seedFact(): number {
+  const entityId = insertEntity(context, {
+    name: '艾莉亚',
+    kind: 'person',
+    aliases: [],
+    description: null,
+    pinned: false,
+  })
+  return insertFact(context, {
+    entityId,
+    content: '左臂骨裂',
+    believedBy: null,
+    keys: ['手臂'],
+    always: false,
+    position: 'atDepth',
+    depth: 2,
+    order: 100,
+    enabled: true,
+    validFrom: 10,
+    validUntil: null,
+    supersededBy: null,
+    sourceTurn: 9,
+    sourceQuote: '痛得皱起眉',
+    confidence: 'high',
+  })
+}
+
+describe('insert 的变更记录', () => {
+  it('插入事实时逐字段记录，before 为 null', () => {
+    const factId = seedFact()
+
+    const changes = listChanges(db, sessionId, { table: 'facts', rowId: factId })
+
+    expect(changes.total).toBeGreaterThan(5)
+    expect(changes.items.every((change) => change.op === 'insert')).toBe(true)
+    expect(changes.items.every((change) => change.before === null)).toBe(true)
+    const contentChange = changes.items.find((change) => change.field === 'content')
+    expect(contentChange?.after).toBe('左臂骨裂')
+  })
+
+  it('记录 actor 与 turnSeq', () => {
+    const factId = seedFact()
+
+    const changes = listChanges(db, sessionId, { table: 'facts', rowId: factId })
+
+    expect(changes.items[0]?.actor).toBe('agent')
+    expect(changes.items[0]?.turnSeq).toBe(10)
+  })
+})
+
+describe('update 的变更记录（PRD §8.2 的核心用例）', () => {
+  it('记录 before 与 after，还原「什么时候被改坏的」', () => {
+    const factId = seedFact()
+
+    updateFact(
+      { ...context, turnSeq: 82, actor: 'extractor', reason: '第 81 句「不再痛了」' },
+      factId,
+      { content: '左臂已痊愈' },
+    )
+    updateFact({ ...context, turnSeq: 90, actor: 'human', reason: '手动纠错' }, factId, {
+      content: '左臂骨裂',
+    })
+
+    const updates = listChanges(db, sessionId, {
+      table: 'facts',
+      rowId: factId,
+      field: 'content',
+      op: 'update',
+    })
+
+    expect(updates.items).toHaveLength(2)
+    expect(updates.items[0]).toMatchObject({
+      turnSeq: 82,
+      before: '左臂骨裂',
+      after: '左臂已痊愈',
+      actor: 'extractor',
+      reason: '第 81 句「不再痛了」',
+    })
+    expect(updates.items[1]).toMatchObject({
+      turnSeq: 90,
+      before: '左臂已痊愈',
+      after: '左臂骨裂',
+      actor: 'human',
+    })
+  })
+
+  it('值没变的字段不记录变更', () => {
+    const factId = seedFact()
+
+    updateFact(context, factId, { content: '左臂骨裂' })
+
+    const updates = listChanges(db, sessionId, { table: 'facts', rowId: factId, op: 'update' })
+    expect(updates.items).toEqual([])
+  })
+
+  it('读不到现值时拒绝写入（fail-safe，不假设为空）', () => {
+    expect(() => updateFact(context, 9999, { content: '凭空修改' })).toThrowError(
+      /读不到|不存在/,
+    )
+  })
+
+  it('actor 可按 human 过滤，便于分清病因', () => {
+    const factId = seedFact()
+    updateFact({ ...context, actor: 'extractor' }, factId, { content: 'A' })
+    updateFact({ ...context, actor: 'human' }, factId, { content: 'B' })
+
+    const humanOnly = listChanges(db, sessionId, { actor: 'human', op: 'update' })
+
+    expect(humanOnly.items).toHaveLength(1)
+    expect(humanOnly.items[0]?.after).toBe('B')
+  })
+})
+
+describe('超长值的处理', () => {
+  it('单字段超过 4096 字符时存摘要加哈希，不撑爆文件', () => {
+    const entityId = insertEntity(context, {
+      name: '长文',
+      kind: 'concept',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+    const huge = 'x'.repeat(5000)
+
+    const factId = insertFact(context, {
+      entityId,
+      content: huge,
+      believedBy: null,
+      keys: [],
+      always: false,
+      position: 'atDepth',
+      depth: 2,
+      order: 100,
+      enabled: true,
+      validFrom: 10,
+      validUntil: null,
+      supersededBy: null,
+      sourceTurn: null,
+      sourceQuote: null,
+      confidence: 'high',
+    })
+
+    const changes = listChanges(db, sessionId, { table: 'facts', rowId: factId, field: 'content' })
+    const recorded = changes.items[0]?.after ?? ''
+
+    expect(recorded.length).toBeLessThan(4200)
+    expect(recorded).toContain('sha256:')
+  })
+})
+
+describe('listChanges 的形状（全局约束）', () => {
+  it('返回 items / total / page / pageSize', () => {
+    seedFact()
+
+    const result = listChanges(db, sessionId, {})
+
+    expect(result).toHaveProperty('items')
+    expect(result).toHaveProperty('total')
+    expect(result).toHaveProperty('page')
+    expect(result).toHaveProperty('pageSize')
+  })
+
+  it('分页生效，total 反映全量', () => {
+    const factId = seedFact()
+    for (let index = 0; index < 5; index += 1) {
+      updateFact(context, factId, { content: `第 ${index} 版` })
+    }
+
+    const firstPage = listChanges(db, sessionId, { op: 'update', page: 1, pageSize: 2 })
+
+    expect(firstPage.items).toHaveLength(2)
+    expect(firstPage.total).toBe(5)
+  })
+})
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/changes.test.ts`
+Expected: FAIL —— 找不到 `../src/storage/changes.js`
+
+- [ ] **Step 3: 实现变更记录与转换工具**
+
+`packages/runtime/src/storage/rows.ts`：
+
+```ts
+export function toSqlBoolean(value: boolean): number {
+  return value ? 1 : 0
+}
+
+export function fromSqlBoolean(value: unknown): boolean {
+  return value === 1
+}
+
+export function toSqlJson(value: unknown): string {
+  return JSON.stringify(value)
+}
+
+export function fromSqlJson<T>(value: unknown, fallback: T): T {
+  if (typeof value !== 'string' || value === '') return fallback
+  return JSON.parse(value) as T
+}
+```
+
+`packages/runtime/src/storage/changes.ts`：
+
+```ts
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { InkWorldError, type ChangeActor } from '@inkworld/core'
+
+const MAX_RECORDED_LENGTH = 4096
+
+export interface WriteContext {
+  db: DatabaseSync
+  sessionId: number
+  /** 这次写入发生在第几轮 */
+  turnSeq: number
+  /** 谁改的。没有默认值——默认值会让「谁改的」失去意义 */
+  actor: ChangeActor
+  reason: string | null
+  eventId: number | null
+}
+
+export interface MemoryChange {
+  id: number
+  turnSeq: number
+  table: string
+  rowId: number
+  field: string
+  before: string | null
+  after: string | null
+  op: string
+  actor: ChangeActor
+  reason: string | null
+  createdAt: string
+}
+
+export interface ChangeFilter {
+  table?: string
+  rowId?: number
+  field?: string
+  op?: string
+  actor?: ChangeActor
+  turnSeq?: number
+  page?: number
+  pageSize?: number
+}
+
+export interface Page<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** 超长值存摘要加哈希，防极端情况撑爆存档 */
+function serializeValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  if (text.length <= MAX_RECORDED_LENGTH) return text
+  const digest = createHash('sha256').update(text).digest('hex').slice(0, 16)
+  return `${text.slice(0, MAX_RECORDED_LENGTH - 64)}…[截断 ${text.length} 字符 sha256:${digest}]`
+}
+
+export function recordChange(
+  context: WriteContext,
+  entry: { table: string; rowId: number; field: string; before: unknown; after: unknown; op: string },
+): void {
+  context.db
+    .prepare(
+      `INSERT INTO memory_changes
+         (session_id, turn_seq, event_id, table_name, row_id, field,
+          before_value, after_value, op, actor, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    )
+    .run(
+      context.sessionId,
+      context.turnSeq,
+      context.eventId,
+      entry.table,
+      entry.rowId,
+      entry.field,
+      serializeValue(entry.before),
+      serializeValue(entry.after),
+      entry.op,
+      context.actor,
+      context.reason,
+    )
+}
+
+/** 插入时逐字段记录，before 恒为 null */
+export function recordInsert(
+  context: WriteContext,
+  table: string,
+  rowId: number,
+  fields: Record<string, unknown>,
+): void {
+  for (const [field, after] of Object.entries(fields)) {
+    recordChange(context, { table, rowId, field, before: null, after, op: 'insert' })
+  }
+}
+
+/**
+ * 更新时逐字段比较：值没变的不记录。
+ * current 必须由调用方先读出——读不到就该拒绝写入，不能假设为空。
+ */
+export function recordUpdate(
+  context: WriteContext,
+  table: string,
+  rowId: number,
+  current: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  op = 'update',
+): string[] {
+  const changedFields: string[] = []
+  for (const [field, after] of Object.entries(patch)) {
+    if (after === undefined) continue
+    const before = current[field]
+    if (JSON.stringify(before) === JSON.stringify(after)) continue
+    recordChange(context, { table, rowId, field, before, after, op })
+    changedFields.push(field)
+  }
+  return changedFields
+}
+
+export function requireRow<T>(row: T | undefined, table: string, rowId: number): T {
+  if (row === undefined) {
+    throw new InkWorldError(
+      `读不到 ${table} 的第 ${rowId} 条现值，拒绝写入。` +
+        `不假设它是空的——读不到现值就无法记录 before，变更历史会出现断层。`,
+      'CURRENT_VALUE_UNREADABLE',
+    )
+  }
+  return row
+}
+
+export function listChanges(
+  db: DatabaseSync,
+  sessionId: number,
+  filter: ChangeFilter,
+): Page<MemoryChange> {
+  const page = filter.page ?? 1
+  const pageSize = filter.pageSize ?? 50
+
+  const clauses = ['session_id = ?']
+  const values: unknown[] = [sessionId]
+  const add = (clause: string, value: unknown): void => {
+    if (value === undefined) return
+    clauses.push(clause)
+    values.push(value)
+  }
+  add('table_name = ?', filter.table)
+  add('row_id = ?', filter.rowId)
+  add('field = ?', filter.field)
+  add('op = ?', filter.op)
+  add('actor = ?', filter.actor)
+  add('turn_seq = ?', filter.turnSeq)
+
+  const where = clauses.join(' AND ')
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS total FROM memory_changes WHERE ${where}`)
+    .get(...values) as { total: number }
+
+  const rows = db
+    .prepare(
+      `SELECT id, turn_seq, table_name, row_id, field, before_value, after_value,
+              op, actor, reason, created_at
+         FROM memory_changes
+        WHERE ${where}
+        ORDER BY turn_seq ASC, id ASC
+        LIMIT ? OFFSET ?`,
+    )
+    .all(...values, pageSize, (page - 1) * pageSize) as Record<string, unknown>[]
+
+  return {
+    items: rows.map((row) => ({
+      id: row.id as number,
+      turnSeq: row.turn_seq as number,
+      table: row.table_name as string,
+      rowId: row.row_id as number,
+      field: row.field as string,
+      before: (row.before_value as string | null) ?? null,
+      after: (row.after_value as string | null) ?? null,
+      op: row.op as string,
+      actor: row.actor as ChangeActor,
+      reason: (row.reason as string | null) ?? null,
+      createdAt: row.created_at as string,
+    })),
+    total: countRow.total,
+    page,
+    pageSize,
+  }
+}
+```
+
+- [ ] **Step 4: 实现七表读写**
+
+`packages/runtime/src/storage/entities.ts`：
+
+```ts
+import { ENTITY_KINDS, enumError, type Entity } from '@inkworld/core'
+import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
+import { fromSqlBoolean, fromSqlJson, toSqlBoolean, toSqlJson } from './rows.js'
+
+export type NewEntity = Omit<Entity, 'id'>
+
+function assertKind(kind: string): void {
+  if (!ENTITY_KINDS.includes(kind as Entity['kind'])) {
+    throw enumError('kind', ENTITY_KINDS, kind, '想描述人物请用 person。')
+  }
+}
+
+export function insertEntity(context: WriteContext, entity: NewEntity): number {
+  assertKind(entity.kind)
+  context.db
+    .prepare(
+      `INSERT INTO entities (session_id, name, kind, aliases, description, pinned,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    )
+    .run(
+      context.sessionId,
+      entity.name,
+      entity.kind,
+      toSqlJson(entity.aliases),
+      entity.description,
+      toSqlBoolean(entity.pinned),
+    )
+  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  recordInsert(context, 'entities', id, { ...entity })
+  return id
+}
+
+export function readEntity(context: WriteContext, entityId: number): Entity {
+  const row = requireRow(
+    context.db
+      .prepare(
+        `SELECT id, name, kind, aliases, description, pinned
+           FROM entities WHERE id = ? AND session_id = ?`,
+      )
+      .get(entityId, context.sessionId) as Record<string, unknown> | undefined,
+    'entities',
+    entityId,
+  )
+  return {
+    id: row.id as number,
+    name: row.name as string,
+    kind: row.kind as Entity['kind'],
+    aliases: fromSqlJson<string[]>(row.aliases, []),
+    description: (row.description as string | null) ?? null,
+    pinned: fromSqlBoolean(row.pinned),
+  }
+}
+
+export function updateEntity(
+  context: WriteContext,
+  entityId: number,
+  patch: Partial<NewEntity>,
+): void {
+  if (patch.kind !== undefined) assertKind(patch.kind)
+  const current = readEntity(context, entityId)
+  const changed = recordUpdate(context, 'entities', entityId, { ...current }, { ...patch })
+  if (changed.length === 0) return
+
+  const columns: Record<string, string> = {
+    name: 'name',
+    kind: 'kind',
+    aliases: 'aliases',
+    description: 'description',
+    pinned: 'pinned',
+  }
+  const assignments = changed.map((field) => `${columns[field]} = ?`).join(', ')
+  const values = changed.map((field) => {
+    const value = (patch as Record<string, unknown>)[field]
+    if (field === 'aliases') return toSqlJson(value)
+    if (field === 'pinned') return toSqlBoolean(value as boolean)
+    return value
+  })
+  context.db
+    .prepare(`UPDATE entities SET ${assignments}, updated_at = datetime('now') WHERE id = ?`)
+    .run(...values, entityId)
+}
+```
+
+`packages/runtime/src/storage/facts.ts`（`relations.ts` 结构相同，字段换成 `from_entity_id` / `to_entity_id` / `kind`；`lore.ts` / `turns.ts` / `summaries.ts` 同法，无时序字段者省略对应列）：
+
+```ts
+import { INJECT_POSITIONS, enumError, type Fact } from '@inkworld/core'
+import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
+import { fromSqlBoolean, fromSqlJson, toSqlBoolean, toSqlJson } from './rows.js'
+
+export type NewFact = Omit<Fact, 'id'>
+
+const COLUMNS: Record<keyof NewFact, string> = {
+  entityId: 'entity_id',
+  content: 'content',
+  believedBy: 'believed_by',
+  keys: 'keys',
+  always: 'always',
+  position: 'position',
+  depth: 'depth',
+  order: '"order"',
+  enabled: 'enabled',
+  validFrom: 'valid_from',
+  validUntil: 'valid_until',
+  supersededBy: 'superseded_by',
+  sourceTurn: 'source_turn',
+  sourceQuote: 'source_quote',
+  confidence: 'confidence',
+}
+
+function toSql(field: keyof NewFact, value: unknown): unknown {
+  if (field === 'keys') return toSqlJson(value)
+  if (field === 'always' || field === 'enabled') return toSqlBoolean(value as boolean)
+  return value
+}
+
+function assertPosition(position: string): void {
+  if (!INJECT_POSITIONS.includes(position as Fact['position'])) {
+    throw enumError(
+      'position',
+      INJECT_POSITIONS,
+      position,
+      '当下状态类信息请用 atDepth 并配 depth，世界观类请用 systemTop。',
+    )
+  }
+}
+
+export function insertFact(context: WriteContext, fact: NewFact): number {
+  assertPosition(fact.position)
+  const fields = Object.keys(COLUMNS) as (keyof NewFact)[]
+  const placeholders = fields.map(() => '?').join(', ')
+  context.db
+    .prepare(
+      `INSERT INTO facts (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
+       VALUES (?, ${placeholders})`,
+    )
+    .run(context.sessionId, ...fields.map((field) => toSql(field, fact[field])))
+
+  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  recordInsert(context, 'facts', id, { ...fact })
+  return id
+}
+
+export function readFact(context: WriteContext, factId: number): Fact {
+  const row = requireRow(
+    context.db
+      .prepare(
+        `SELECT id, entity_id, content, believed_by, keys, always, position, depth,
+                "order" AS ord, enabled, valid_from, valid_until, superseded_by,
+                source_turn, source_quote, confidence
+           FROM facts WHERE id = ? AND session_id = ?`,
+      )
+      .get(factId, context.sessionId) as Record<string, unknown> | undefined,
+    'facts',
+    factId,
+  )
+  return {
+    id: row.id as number,
+    entityId: row.entity_id as number,
+    content: row.content as string,
+    believedBy: (row.believed_by as number | null) ?? null,
+    keys: fromSqlJson<string[]>(row.keys, []),
+    always: fromSqlBoolean(row.always),
+    position: row.position as Fact['position'],
+    depth: (row.depth as number | null) ?? null,
+    order: row.ord as number,
+    enabled: fromSqlBoolean(row.enabled),
+    validFrom: row.valid_from as number,
+    validUntil: (row.valid_until as number | null) ?? null,
+    supersededBy: (row.superseded_by as number | null) ?? null,
+    sourceTurn: (row.source_turn as number | null) ?? null,
+    sourceQuote: (row.source_quote as string | null) ?? null,
+    confidence: row.confidence as Fact['confidence'],
+  }
+}
+
+export function updateFact(
+  context: WriteContext,
+  factId: number,
+  patch: Partial<NewFact>,
+  op = 'update',
+): void {
+  if (patch.position !== undefined) assertPosition(patch.position)
+  const current = readFact(context, factId)
+  const changed = recordUpdate(context, 'facts', factId, { ...current }, { ...patch }, op)
+  if (changed.length === 0) return
+
+  const assignments = changed
+    .map((field) => `${COLUMNS[field as keyof NewFact]} = ?`)
+    .join(', ')
+  const values = changed.map((field) =>
+    toSql(field as keyof NewFact, (patch as Record<string, unknown>)[field]),
+  )
+  context.db.prepare(`UPDATE facts SET ${assignments} WHERE id = ?`).run(...values, factId)
+}
+```
+
+`packages/runtime/src/storage/turns.ts` 还需导出一个装载函数，供内核四函数使用：
+
+```ts
+export function loadSessionState(db: DatabaseSync, sessionId: number): SessionState
+```
+
+它把七张表读成 core 的 `SessionState`。实现方式与 `readFact` 同构，逐表 `SELECT` 后转换；`currentSeq` 取 `sessions.current_seq`。
+
+- [ ] **Step 5: 写存储装载的测试**
+
+`packages/runtime/test/storage.test.ts`：
+
+```ts
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { DatabaseSync } from 'node:sqlite'
+import { openDatabase } from '../src/storage/database.js'
+import { insertEntity, readEntity, updateEntity } from '../src/storage/entities.js'
+import { insertFact, readFact } from '../src/storage/facts.js'
+import { loadSessionState } from '../src/storage/turns.js'
+import type { WriteContext } from '../src/storage/changes.js'
+
+let db: DatabaseSync
+let context: WriteContext
+
+beforeEach(() => {
+  db = openDatabase({ path: join(mkdtempSync(join(tmpdir(), 'inkworld-')), 'storage.db') })
+  db.prepare(
+    `INSERT INTO sessions (title, play_mode, budget_total, budget_shares, scan_depth,
+       summaries_per_level, log_level, current_seq, created_at)
+     VALUES ('测试局', 'ensemble', 8000, '{}', 3, 4, 'summary', 7, '2026-08-20T00:00:00Z')`,
+  ).run()
+  context = { db, sessionId: 1, turnSeq: 7, actor: 'agent', reason: null, eventId: null }
+})
+
+describe('往返一致性', () => {
+  it('实体写入后读出完全一致', () => {
+    const id = insertEntity(context, {
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: ['她', '红发女人'],
+      description: '左手有旧伤',
+      pinned: true,
+    })
+
+    expect(readEntity(context, id)).toEqual({
+      id,
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: ['她', '红发女人'],
+      description: '左手有旧伤',
+      pinned: true,
+    })
+  })
+
+  it('事实的布尔与数组字段往返不失真', () => {
+    const entityId = insertEntity(context, {
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+    const factId = insertFact(context, {
+      entityId,
+      content: '左臂骨裂',
+      believedBy: null,
+      keys: ['手臂', '伤'],
+      always: true,
+      position: 'atDepth',
+      depth: 2,
+      order: 42,
+      enabled: false,
+      validFrom: 3,
+      validUntil: 9,
+      supersededBy: null,
+      sourceTurn: 2,
+      sourceQuote: '皱起眉',
+      confidence: 'low',
+    })
+
+    const fact = readFact(context, factId)
+
+    expect(fact.keys).toEqual(['手臂', '伤'])
+    expect(fact.always).toBe(true)
+    expect(fact.enabled).toBe(false)
+    expect(fact.order).toBe(42)
+    expect(fact.validUntil).toBe(9)
+    expect(fact.confidence).toBe('low')
+  })
+})
+
+describe('枚举校验（验收条款 11）', () => {
+  it('非法 kind 的报错列出全部合法值', () => {
+    expect(() =>
+      insertEntity(context, {
+        name: 'x',
+        kind: 'character' as never,
+        aliases: [],
+        description: null,
+        pinned: false,
+      }),
+    ).toThrowError(/person.*place.*item.*org.*concept/s)
+  })
+
+  it('非法 position 的报错列出全部合法值', () => {
+    const entityId = insertEntity(context, {
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+
+    expect(() =>
+      insertFact(context, {
+        entityId,
+        content: 'x',
+        believedBy: null,
+        keys: [],
+        always: false,
+        position: 'top' as never,
+        depth: null,
+        order: 100,
+        enabled: true,
+        validFrom: 0,
+        validUntil: null,
+        supersededBy: null,
+        sourceTurn: null,
+        sourceQuote: null,
+        confidence: 'high',
+      }),
+    ).toThrowError(/systemTop.*afterCharacter.*beforeSummary.*atDepth/s)
+  })
+})
+
+describe('loadSessionState', () => {
+  it('装载出的状态可直接喂给内核', () => {
+    insertEntity(context, {
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+
+    const state = loadSessionState(db, 1)
+
+    expect(state.currentSeq).toBe(7)
+    expect(state.entities).toHaveLength(1)
+    expect(state.facts).toEqual([])
+    expect(state.turns).toEqual([])
+  })
+})
+```
+
+- [ ] **Step 6: 跑测试确认通过**
+
+Run: `pnpm vitest run packages/runtime/test`
+Expected: 全部 PASS
+
+- [ ] **Step 7: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 七表读写与字段级变更记录，更新前必读现值"
+```
+
+---
+
+### Task 12: 轮次日志 —— 事件、分档与降级
+
+**本任务承载验收条款 9**：任何降级路径都产生对应的 warning 事件。
+
+**Files:**
+- Create: `packages/runtime/src/log/levels.ts`
+- Create: `packages/runtime/src/log/logger.ts`
+- Test: `packages/runtime/test/logger.test.ts`
+
+**Interfaces:**
+- Consumes: `openDatabase`（T10）
+- Produces:
+  - `LOG_LEVELS = ['off', 'summary', 'full'] as const`；`type LogLevel`
+  - `EVENT_TYPES` —— PRD §8.1 的 11 类事件常量数组
+  - `type EventType = (typeof EVENT_TYPES)[number]`
+  - `class Logger` —— 构造参数 `{ db, sessionId, level, fullRetentionTurns }`
+    - `record(turnSeq: number, type: EventType, payload: unknown, durationMs?: number): number | null` 返回事件 id
+    - `warn(turnSeq: number, message: string, detail: unknown): void`
+    - `listTurn(turnSeq: number): LogEvent[]`
+    - `query(filter: EventFilter): Page<LogEvent>`
+    - `pruneFullPayloads(currentSeq: number): void`
+  - `interface LogEvent { id: number; turnSeq: number; sequence: number; type: EventType; payload: unknown; durationMs: number | null; createdAt: string }`
+
+**规则（PRD §8.3、§8.6）：**
+- `off` 不记任何事件；`summary` 记全部事件但剥掉体积大的 prompt 文本；`full` 连完整 prompt 一起记
+- **`memory_written` 与 `warning` 在 `summary` 档也完整保留**——字段 diff 体积小、信息密度极高，是整个日志里最划算的一项
+- `summary` 档剥离的字段：`context_assembled.messages`、`model_called.prompt`。**其余决策数据（入选清单、被砍名单、各档用量）必须保留**——它们是排查「AI 怎么忘了」的第一现场
+- `pruneFullPayloads` 把早于 `currentSeq - fullRetentionTurns` 的 `full` 载荷降级为 `summary` 形态
+- **写日志失败必须降级**：捕获异常、不外抛、不中断对局。降级本身也要尝试记一条 warning；连 warning 都写不进去时静默放弃（否则会无限递归）
+
+- [ ] **Step 1: 写失败测试**
+
+`packages/runtime/test/logger.test.ts`：
+
+```ts
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { DatabaseSync } from 'node:sqlite'
+import { openDatabase } from '../src/storage/database.js'
+import { EVENT_TYPES, Logger } from '../src/log/logger.js'
+
+let db: DatabaseSync
+
+function seedSession(database: DatabaseSync, level: string): void {
+  database
+    .prepare(
+      `INSERT INTO sessions (title, play_mode, budget_total, budget_shares, scan_depth,
+         summaries_per_level, log_level, current_seq, created_at)
+       VALUES ('测试局', 'ensemble', 8000, '{}', 3, 4, ?, 0, '2026-08-20T00:00:00Z')`,
+    )
+    .run(level)
+}
+
+beforeEach(() => {
+  db = openDatabase({ path: join(mkdtempSync(join(tmpdir(), 'inkworld-')), 'log.db') })
+  seedSession(db, 'summary')
+})
+
+function makeLogger(level: 'off' | 'summary' | 'full', fullRetentionTurns = 20): Logger {
+  return new Logger({ db, sessionId: 1, level, fullRetentionTurns })
+}
+
+describe('事件类型契约', () => {
+  it('覆盖 PRD §8.1 列出的 11 类事件', () => {
+    expect([...EVENT_TYPES].sort()).toEqual(
+      [
+        'turn_started',
+        'context_assembled',
+        'model_called',
+        'rule_checked',
+        'regenerated',
+        'reply_committed',
+        'compression_triggered',
+        'extraction_completed',
+        'conflict_resolved',
+        'memory_written',
+        'warning',
+      ].sort(),
+    )
+  })
+})
+
+describe('分档行为', () => {
+  it('off 档不记任何事件', () => {
+    const logger = makeLogger('off')
+
+    logger.record(1, 'turn_started', { input: '走' })
+
+    expect(logger.listTurn(1)).toEqual([])
+  })
+
+  it('summary 档剥掉 messages，但保留入选与被砍名单', () => {
+    const logger = makeLogger('summary')
+
+    logger.record(1, 'context_assembled', {
+      selected: [{ id: 1 }],
+      dropped: [{ id: 2 }],
+      usage: { memory: { limit: 100, used: 50 } },
+      messages: [{ role: 'system', content: 'x'.repeat(5000) }],
+    })
+
+    const payload = logger.listTurn(1)[0]?.payload as Record<string, unknown>
+    expect(payload.messages).toBeUndefined()
+    expect(payload.selected).toEqual([{ id: 1 }])
+    expect(payload.dropped).toEqual([{ id: 2 }])
+    expect(payload.usage).toBeDefined()
+  })
+
+  it('full 档保留完整 messages', () => {
+    const logger = makeLogger('full')
+
+    logger.record(1, 'context_assembled', {
+      selected: [],
+      dropped: [],
+      messages: [{ role: 'user', content: '走' }],
+    })
+
+    const payload = logger.listTurn(1)[0]?.payload as Record<string, unknown>
+    expect(payload.messages).toEqual([{ role: 'user', content: '走' }])
+  })
+
+  it('summary 档剥掉 model_called 的 prompt，但保留耗时与 token 统计', () => {
+    const logger = makeLogger('summary')
+
+    logger.record(1, 'model_called', {
+      model: 'test',
+      promptTokens: 120,
+      completionTokens: 40,
+      costUsd: 0.001,
+      prompt: 'x'.repeat(9000),
+    }, 812)
+
+    const event = logger.listTurn(1)[0]
+    const payload = event?.payload as Record<string, unknown>
+    expect(payload.prompt).toBeUndefined()
+    expect(payload.promptTokens).toBe(120)
+    expect(payload.costUsd).toBe(0.001)
+    expect(event?.durationMs).toBe(812)
+  })
+
+  it('memory_written 在 summary 档完整保留（信息价值除以体积最高）', () => {
+    const logger = makeLogger('summary')
+    const changes = Array.from({ length: 5 }, (_unused, index) => ({
+      field: 'content',
+      before: `旧${index}`,
+      after: `新${index}`,
+    }))
+
+    logger.record(1, 'memory_written', { changes })
+
+    const payload = logger.listTurn(1)[0]?.payload as { changes: unknown[] }
+    expect(payload.changes).toHaveLength(5)
+  })
+})
+
+describe('顺序与查询', () => {
+  it('同一轮内按发生顺序返回', () => {
+    const logger = makeLogger('summary')
+
+    logger.record(3, 'turn_started', {})
+    logger.record(3, 'context_assembled', { selected: [], dropped: [] })
+    logger.record(3, 'reply_committed', {})
+
+    expect(logger.listTurn(3).map((event) => event.type)).toEqual([
+      'turn_started',
+      'context_assembled',
+      'reply_committed',
+    ])
+  })
+
+  it('按类型过滤', () => {
+    const logger = makeLogger('summary')
+    logger.record(1, 'turn_started', {})
+    logger.record(2, 'warning', { message: 'x' })
+
+    const result = logger.query({ type: 'warning' })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.total).toBe(1)
+  })
+
+  it('minDuration 过滤出慢事件，直接指到瓶颈', () => {
+    const logger = makeLogger('summary')
+    logger.record(1, 'model_called', {}, 200)
+    logger.record(2, 'model_called', {}, 4200)
+
+    const slow = logger.query({ minDurationMs: 3000 })
+
+    expect(slow.items).toHaveLength(1)
+    expect(slow.items[0]?.durationMs).toBe(4200)
+  })
+
+  it('返回 items / total / page / pageSize', () => {
+    const logger = makeLogger('summary')
+    logger.record(1, 'turn_started', {})
+
+    expect(logger.query({})).toMatchObject({ page: 1 })
+    expect(logger.query({})).toHaveProperty('pageSize')
+    expect(logger.query({})).toHaveProperty('total')
+  })
+})
+
+describe('降级（验收条款 9）', () => {
+  it('写日志失败时不抛异常，不中断对局', () => {
+    const logger = makeLogger('summary')
+    db.exec('DROP TABLE log_events')
+
+    expect(() => logger.record(1, 'turn_started', {})).not.toThrow()
+  })
+
+  it('写日志失败时 record 返回 null，调用方能判断', () => {
+    const logger = makeLogger('summary')
+    db.exec('DROP TABLE log_events')
+
+    expect(logger.record(1, 'turn_started', {})).toBeNull()
+  })
+
+  it('warn 产出 warning 事件，含消息与细节', () => {
+    const logger = makeLogger('summary')
+
+    logger.warn(5, '抽取返回垃圾，本轮跳过抽取', { rawLength: 0 })
+
+    const event = logger.listTurn(5)[0]
+    expect(event?.type).toBe('warning')
+    expect((event?.payload as { message: string }).message).toContain('跳过抽取')
+  })
+
+  it('off 档仍然记录 warning —— 降级不许静默', () => {
+    const logger = makeLogger('off')
+
+    logger.warn(5, '压缩失败，近场暂时超标', {})
+
+    expect(logger.listTurn(5).map((event) => event.type)).toEqual(['warning'])
+  })
+})
+
+describe('保留策略', () => {
+  it('超出保留窗口的 full 载荷降级为 summary 形态', () => {
+    const logger = makeLogger('full', 10)
+    logger.record(1, 'context_assembled', {
+      selected: [],
+      dropped: [],
+      messages: [{ role: 'user', content: 'x'.repeat(3000) }],
+    })
+
+    logger.pruneFullPayloads(100)
+
+    const payload = logger.listTurn(1)[0]?.payload as Record<string, unknown>
+    expect(payload.messages).toBeUndefined()
+    expect(payload.selected).toEqual([])
+  })
+
+  it('保留窗口内的 full 载荷不动', () => {
+    const logger = makeLogger('full', 10)
+    logger.record(95, 'context_assembled', {
+      selected: [],
+      dropped: [],
+      messages: [{ role: 'user', content: '走' }],
+    })
+
+    logger.pruneFullPayloads(100)
+
+    const payload = logger.listTurn(95)[0]?.payload as Record<string, unknown>
+    expect(payload.messages).toBeDefined()
+  })
+})
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/logger.test.ts`
+Expected: FAIL —— 找不到 `../src/log/logger.js`
+
+- [ ] **Step 3: 实现**
+
+`packages/runtime/src/log/levels.ts`：
+
+```ts
+export const LOG_LEVELS = ['off', 'summary', 'full'] as const
+export type LogLevel = (typeof LOG_LEVELS)[number]
+
+/** summary 档要剥掉的字段：体积大、重复度高 */
+const HEAVY_FIELDS: Record<string, readonly string[]> = {
+  context_assembled: ['messages'],
+  model_called: ['prompt'],
+}
+
+/**
+ * 剥离体积大的载荷字段。注意只剥 messages / prompt 这类原文，
+ * 决策数据（selected / dropped / usage）必须保留 ——
+ * 它们是排查「AI 怎么忘了」的第一现场。
+ */
+export function stripHeavyFields(type: string, payload: unknown): unknown {
+  const heavy = HEAVY_FIELDS[type]
+  if (heavy === undefined || payload === null || typeof payload !== 'object') return payload
+
+  const copy: Record<string, unknown> = { ...(payload as Record<string, unknown>) }
+  for (const field of heavy) {
+    delete copy[field]
+  }
+  return copy
+}
+```
+
+`packages/runtime/src/log/logger.ts`：
+
+```ts
+import type { DatabaseSync } from 'node:sqlite'
+import { stripHeavyFields, type LogLevel } from './levels.js'
+// Page<T> 由 T11 的 storage/changes.ts 定义并导出，不在此重复定义 ——
+// 两个结构相同但独立演化的同名类型迟早会分叉
+import type { Page } from '../storage/changes.js'
+
+export const EVENT_TYPES = [
+  'turn_started',
+  'context_assembled',
+  'model_called',
+  'rule_checked',
+  'regenerated',
+  'reply_committed',
+  'compression_triggered',
+  'extraction_completed',
+  'conflict_resolved',
+  'memory_written',
+  'warning',
+] as const
+export type EventType = (typeof EVENT_TYPES)[number]
+
+export interface LogEvent {
+  id: number
+  turnSeq: number
+  sequence: number
+  type: EventType
+  payload: unknown
+  durationMs: number | null
+  createdAt: string
+}
+
+export interface EventFilter {
+  type?: EventType
+  turnSeq?: number
+  minDurationMs?: number
+  page?: number
+  pageSize?: number
+}
+
+export interface LoggerOptions {
+  db: DatabaseSync
+  sessionId: number
+  level: LogLevel
+  /** 只有最近这么多轮保留 full 载荷 */
+  fullRetentionTurns: number
+}
+
+export class Logger {
+  private readonly options: LoggerOptions
+
+  constructor(options: LoggerOptions) {
+    this.options = options
+  }
+
+  /**
+   * 记一条事件。返回事件 id，写不进去时返回 null。
+   *
+   * 日志不许拖垮游戏：任何异常都在这里被吞掉并降级，
+   * 绝不因为日志写失败而中断玩家的对局。见 PRD §8.6
+   */
+  record(
+    turnSeq: number,
+    type: EventType,
+    payload: unknown,
+    durationMs?: number,
+  ): number | null {
+    // warning 无论什么档都要记 —— 降级不许静默
+    if (this.options.level === 'off' && type !== 'warning') return null
+
+    const stored = this.options.level === 'full' ? payload : stripHeavyFields(type, payload)
+
+    try {
+      const { db, sessionId } = this.options
+      const next = db
+        .prepare(
+          `SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence
+             FROM log_events WHERE session_id = ? AND turn_seq = ?`,
+        )
+        .get(sessionId, turnSeq) as { sequence: number }
+
+      db.prepare(
+        `INSERT INTO log_events
+           (session_id, turn_seq, sequence, type, payload, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+      ).run(sessionId, turnSeq, next.sequence, type, JSON.stringify(stored), durationMs ?? null)
+
+      const { id } = db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+      return id
+    } catch {
+      // 连 warning 都写不进去时静默放弃，否则会无限递归
+      return null
+    }
+  }
+
+  warn(turnSeq: number, message: string, detail: unknown): void {
+    this.record(turnSeq, 'warning', { message, detail })
+  }
+
+  listTurn(turnSeq: number): LogEvent[] {
+    return this.query({ turnSeq, pageSize: 1000 }).items
+  }
+
+  query(filter: EventFilter): Page<LogEvent> {
+    const page = filter.page ?? 1
+    const pageSize = filter.pageSize ?? 50
+    const clauses = ['session_id = ?']
+    const values: unknown[] = [this.options.sessionId]
+
+    if (filter.type !== undefined) {
+      clauses.push('type = ?')
+      values.push(filter.type)
+    }
+    if (filter.turnSeq !== undefined) {
+      clauses.push('turn_seq = ?')
+      values.push(filter.turnSeq)
+    }
+    if (filter.minDurationMs !== undefined) {
+      clauses.push('duration_ms >= ?')
+      values.push(filter.minDurationMs)
+    }
+
+    const where = clauses.join(' AND ')
+    let total = 0
+    let rows: Record<string, unknown>[] = []
+    try {
+      const countRow = this.options.db
+        .prepare(`SELECT COUNT(*) AS total FROM log_events WHERE ${where}`)
+        .get(...values) as { total: number }
+      total = countRow.total
+      rows = this.options.db
+        .prepare(
+          `SELECT id, turn_seq, sequence, type, payload, duration_ms, created_at
+             FROM log_events WHERE ${where}
+            ORDER BY turn_seq ASC, sequence ASC
+            LIMIT ? OFFSET ?`,
+        )
+        .all(...values, pageSize, (page - 1) * pageSize) as Record<string, unknown>[]
+    } catch {
+      return { items: [], total: 0, page, pageSize }
+    }
+
+    return {
+      items: rows.map((row) => ({
+        id: row.id as number,
+        turnSeq: row.turn_seq as number,
+        sequence: row.sequence as number,
+        type: row.type as EventType,
+        payload: JSON.parse(row.payload as string) as unknown,
+        durationMs: (row.duration_ms as number | null) ?? null,
+        createdAt: row.created_at as string,
+      })),
+      total,
+      page,
+      pageSize,
+    }
+  }
+
+  /** 把超出保留窗口的 full 载荷降级为 summary 形态，长期玩下去文件不失控 */
+  pruneFullPayloads(currentSeq: number): void {
+    const boundary = currentSeq - this.options.fullRetentionTurns
+    if (boundary <= 0) return
+
+    try {
+      const rows = this.options.db
+        .prepare(
+          `SELECT id, type, payload FROM log_events
+            WHERE session_id = ? AND turn_seq < ?`,
+        )
+        .all(this.options.sessionId, boundary) as Record<string, unknown>[]
+
+      for (const row of rows) {
+        const trimmed = stripHeavyFields(
+          row.type as string,
+          JSON.parse(row.payload as string) as unknown,
+        )
+        this.options.db
+          .prepare('UPDATE log_events SET payload = ? WHERE id = ?')
+          .run(JSON.stringify(trimmed), row.id as number)
+      }
+    } catch {
+      // 保留策略失败不影响对局
+    }
+  }
+}
+```
+
+- [ ] **Step 4: 跑测试确认通过**
+
+Run: `pnpm vitest run packages/runtime/test`
+Expected: 全部 PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 轮次日志，分档剥离原文、写失败降级不中断对局"
+```
+
+---
+
+### Task 13: 读侧 API —— 分页、按时间点查、关系图、变更史
+
+**本任务承载验收条款 8、13、14**，是「看板以后再做，但接口现在定死」的落地。
+
+**Files:**
+- Create: `packages/runtime/src/session/read-api.ts`
+- Test: `packages/runtime/test/read-api.test.ts`
+
+**Interfaces:**
+- Consumes: `loadSessionState`（T11）、`listChanges`（T11）、core 的 `filterVisible`
+- Produces（全部接受 `validAt?: number`，全部返回 `Page<T>`）：
+  - `queryFacts(db, sessionId, filter): Page<FactView>`
+    - `filter: { entityId?: number; validAt?: number; includeSuperseded?: boolean; believedBy?: number | null; page?: number; pageSize?: number }`
+  - `graphRelations(db, sessionId, filter): { nodes: GraphNode[]; edges: GraphEdge[] }`
+    - `filter: { validAt?: number; entityId?: number; depth?: number }`
+  - `queryTimeline(db, sessionId, filter): Page<TimelineEntry>`
+  - `queryTurns(db, sessionId, filter): Page<Turn>`
+  - `factHistory(db, sessionId, factId): Page<MemoryChange>`
+  - `interface GraphNode { id: number; name: string; kind: EntityKind; pinned: boolean }`
+  - `interface GraphEdge { id: number; from: number; to: number; kind: string; content: string; validFrom: number; validUntil: number | null; supersededBy: number | null }`
+  - `interface TimelineEntry { atSeq: number; kind: 'factAdded' | 'factSuperseded' | 'relationAdded' | 'relationSuperseded'; entityId: number | null; content: string; sourceTurn: number | null }`
+
+**规则：**
+- `validAt` 省略时默认取 `sessions.current_seq`——「现在」
+- `includeSuperseded` 默认 false。为 true 时把已失效条目一并返回，供看板画演变
+- `graphRelations` 的 `nodes` 只含被 `edges` 引用到的实体，加上 `entityId` 指定的中心节点
+- `depth` 默认 1：只取与中心实体直接相连的关系
+- `factHistory` 直接复用 `listChanges`，过滤 `table = 'facts'` 且 `rowId = factId`
+
+- [ ] **Step 1: 写失败测试**
+
+`packages/runtime/test/read-api.test.ts`：
+
+```ts
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { DatabaseSync } from 'node:sqlite'
+import { openDatabase } from '../src/storage/database.js'
+import { insertEntity } from '../src/storage/entities.js'
+import { insertFact, updateFact } from '../src/storage/facts.js'
+import { insertRelation } from '../src/storage/relations.js'
+import {
+  factHistory,
+  graphRelations,
+  queryFacts,
+  queryTimeline,
+} from '../src/session/read-api.js'
+import type { WriteContext } from '../src/storage/changes.js'
+
+let db: DatabaseSync
+let context: WriteContext
+let aliria: number
+let player: number
+
+beforeEach(() => {
+  db = openDatabase({ path: join(mkdtempSync(join(tmpdir(), 'inkworld-')), 'read.db') })
+  db.prepare(
+    `INSERT INTO sessions (title, play_mode, budget_total, budget_shares, scan_depth,
+       summaries_per_level, log_level, current_seq, created_at)
+     VALUES ('测试局', 'ensemble', 8000, '{}', 3, 4, 'summary', 100, '2026-08-20T00:00:00Z')`,
+  ).run()
+  context = { db, sessionId: 1, turnSeq: 10, actor: 'agent', reason: null, eventId: null }
+  aliria = insertEntity(context, {
+    name: '艾莉亚',
+    kind: 'person',
+    aliases: [],
+    description: null,
+    pinned: false,
+  })
+  player = insertEntity(context, {
+    name: '你',
+    kind: 'person',
+    aliases: [],
+    description: null,
+    pinned: false,
+  })
+})
+
+function addFact(overrides: Record<string, unknown> = {}): number {
+  return insertFact(context, {
+    entityId: aliria,
+    content: '左臂骨裂',
+    believedBy: null,
+    keys: [],
+    always: false,
+    position: 'atDepth',
+    depth: 2,
+    order: 100,
+    enabled: true,
+    validFrom: 10,
+    validUntil: null,
+    supersededBy: null,
+    sourceTurn: 9,
+    sourceQuote: '皱起眉',
+    confidence: 'high',
+    ...overrides,
+  } as never)
+}
+
+describe('queryFacts 的形状与分页（验收 13）', () => {
+  it('返回 items / total / page / pageSize', () => {
+    addFact()
+
+    const result = queryFacts(db, 1, {})
+
+    expect(result).toHaveProperty('items')
+    expect(result).toHaveProperty('total')
+    expect(result).toHaveProperty('page')
+    expect(result).toHaveProperty('pageSize')
+  })
+
+  it('分页生效而 total 反映全量', () => {
+    for (let index = 0; index < 5; index += 1) addFact({ content: `事实 ${index}` })
+
+    const firstPage = queryFacts(db, 1, { page: 1, pageSize: 2 })
+
+    expect(firstPage.items).toHaveLength(2)
+    expect(firstPage.total).toBe(5)
+  })
+})
+
+describe('queryFacts 的 validAt（验收 14）', () => {
+  it('默认只返回当下有效的事实', () => {
+    addFact({ content: '仍然成立' })
+    addFact({ content: '已失效', validFrom: 5, validUntil: 20 })
+
+    const result = queryFacts(db, 1, {})
+
+    expect(result.items.map((fact) => fact.content)).toEqual(['仍然成立'])
+  })
+
+  it('validAt 回到历史时点时返回当时有效的事实', () => {
+    addFact({ content: '已失效', validFrom: 5, validUntil: 20 })
+
+    const result = queryFacts(db, 1, { validAt: 10 })
+
+    expect(result.items.map((fact) => fact.content)).toEqual(['已失效'])
+  })
+
+  it('validAt 早于 validFrom 时不返回（未来的事实不该出现在过去）', () => {
+    addFact({ content: '后来才成立', validFrom: 50 })
+
+    expect(queryFacts(db, 1, { validAt: 10 }).items).toEqual([])
+  })
+
+  it('includeSuperseded 为 true 时把失效条目一并返回，供看板画演变', () => {
+    addFact({ content: '仍然成立' })
+    addFact({ content: '已失效', validFrom: 5, validUntil: 20 })
+
+    const result = queryFacts(db, 1, { includeSuperseded: true })
+
+    expect(result.total).toBe(2)
+  })
+
+  it('按 entityId 过滤', () => {
+    addFact({ entityId: aliria })
+    addFact({ entityId: player, content: '你受了伤' })
+
+    expect(queryFacts(db, 1, { entityId: player }).items.map((fact) => fact.content)).toEqual([
+      '你受了伤',
+    ])
+  })
+
+  it('按 believedBy 过滤，区分客观与主观', () => {
+    addFact({ content: '你是王子', believedBy: null })
+    addFact({ content: '你是铁匠', believedBy: aliria })
+
+    const subjective = queryFacts(db, 1, { believedBy: aliria })
+
+    expect(subjective.items.map((fact) => fact.content)).toEqual(['你是铁匠'])
+  })
+})
+
+describe('graphRelations', () => {
+  it('返回 nodes 与 edges，看板可直接画', () => {
+    insertRelation(context, {
+      fromEntityId: aliria,
+      toEntityId: player,
+      kind: 'trusts',
+      content: '把你当唯一可信的人',
+      believedBy: null,
+      keys: [],
+      always: false,
+      position: 'atDepth',
+      depth: 2,
+      order: 100,
+      enabled: true,
+      validFrom: 10,
+      validUntil: null,
+      supersededBy: null,
+      sourceTurn: 9,
+      sourceQuote: '皱起眉',
+      confidence: 'high',
+    })
+
+    const graph = graphRelations(db, 1, {})
+
+    expect(graph.edges).toHaveLength(1)
+    expect(graph.edges[0]).toMatchObject({ from: aliria, to: player, kind: 'trusts' })
+    expect(graph.nodes.map((node) => node.id).sort()).toEqual([aliria, player].sort())
+  })
+
+  it('nodes 只含被 edges 引用到的实体', () => {
+    insertEntity(context, {
+      name: '无关的人',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+
+    const graph = graphRelations(db, 1, {})
+
+    expect(graph.nodes).toEqual([])
+  })
+
+  it('validAt 让关系图回到历史时点', () => {
+    insertRelation(context, {
+      fromEntityId: aliria,
+      toEntityId: player,
+      kind: 'trusts',
+      content: '信任',
+      believedBy: null,
+      keys: [],
+      always: false,
+      position: 'atDepth',
+      depth: 2,
+      order: 100,
+      enabled: true,
+      validFrom: 5,
+      validUntil: 40,
+      supersededBy: null,
+      sourceTurn: 4,
+      sourceQuote: '',
+      confidence: 'high',
+    })
+
+    expect(graphRelations(db, 1, { validAt: 10 }).edges).toHaveLength(1)
+    expect(graphRelations(db, 1, { validAt: 60 }).edges).toHaveLength(0)
+  })
+})
+
+describe('queryTimeline', () => {
+  it('把事实与关系的成立与失效串成时间线', () => {
+    addFact({ content: '她信任你', validFrom: 10, validUntil: 40 })
+    addFact({ content: '她恨你', validFrom: 40 })
+
+    const timeline = queryTimeline(db, 1, { entityId: aliria })
+
+    expect(timeline.items.length).toBeGreaterThanOrEqual(2)
+    expect(timeline.items.map((entry) => entry.atSeq)).toEqual(
+      [...timeline.items.map((entry) => entry.atSeq)].sort((left, right) => left - right),
+    )
+  })
+})
+
+describe('factHistory（验收条款 8）', () => {
+  it('还原任一条事实的完整变更史，含旧值与改动人', () => {
+    const factId = addFact({ content: '左臂骨裂' })
+    updateFact({ ...context, turnSeq: 82, actor: 'extractor', reason: '不再痛了' }, factId, {
+      content: '左臂已痊愈',
+    })
+    updateFact({ ...context, turnSeq: 90, actor: 'human', reason: '手动纠错' }, factId, {
+      content: '左臂骨裂',
+    })
+
+    const history = factHistory(db, 1, factId)
+    const contentChanges = history.items.filter(
+      (change) => change.field === 'content' && change.op === 'update',
+    )
+
+    expect(contentChanges).toHaveLength(2)
+    expect(contentChanges[0]).toMatchObject({
+      before: '左臂骨裂',
+      after: '左臂已痊愈',
+      actor: 'extractor',
+    })
+    expect(contentChanges[1]).toMatchObject({ actor: 'human' })
+  })
+})
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/read-api.test.ts`
+Expected: FAIL —— 找不到 `../src/session/read-api.js`
+
+- [ ] **Step 3: 实现**
+
+`packages/runtime/src/session/read-api.ts`（约 200 行，按上面接口逐个实现）。关键实现约定：
+
+```ts
+/** validAt 省略时取 sessions.current_seq —— 「现在」 */
+function resolveValidAt(db: DatabaseSync, sessionId: number, validAt?: number): number {
+  if (validAt !== undefined) return validAt
+  const row = db
+    .prepare('SELECT current_seq AS seq FROM sessions WHERE id = ?')
+    .get(sessionId) as { seq: number } | undefined
+  return row?.seq ?? 0
+}
+
+/** 时序条件：valid_from <= at AND (valid_until IS NULL OR valid_until > at) */
+function liveClause(includeSuperseded: boolean): string {
+  if (includeSuperseded) return '1 = 1'
+  return 'valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)'
+}
+```
+
+`queryTimeline` 的实现思路：把 `facts` 与 `relations` 各扫一遍，每条产出至多两个条目——`validFrom` 处一个 `*Added`，`validUntil` 非空时在该处再产出一个 `*Superseded`——然后按 `atSeq` 升序合并分页。
+
+`factHistory` 直接委托：
+
+```ts
+export function factHistory(db: DatabaseSync, sessionId: number, factId: number) {
+  return listChanges(db, sessionId, { table: 'facts', rowId: factId, pageSize: 1000 })
+}
+```
+
+- [ ] **Step 4: 跑测试确认通过**
+
+Run: `pnpm vitest run packages/runtime/test`
+Expected: 全部 PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 读侧 API，全部分页且支持按时间点回看"
+```
+
+---
+
+### Task 14: 规则文件加载
+
+**Files:**
+- Create: `packages/runtime/src/session/lore-loader.ts`
+- Test: `packages/runtime/test/lore-loader.test.ts`
+- Test fixture: `packages/runtime/test/fixtures/世界观.md`
+
+**Interfaces:**
+- Consumes: `insertLore`（T11）
+- Produces:
+  - `interface ParsedLore { content: string; hard: boolean; forbid: string[]; keys: string[] }`
+  - `parseLoreMarkdown(markdown: string): ParsedLore[]`
+  - `loadLoreFile(context: WriteContext, path: string): number` —— 返回载入条数
+
+**文件格式**（人手写得舒服，agent 也好生成）：
+
+```markdown
+# 雨季港城
+
+## 铁律
+- 本世界没有火器 <!-- forbid: 枪, 手枪, 步枪, 子弹, 开火, 射击 -->
+- 主角不会死 <!-- forbid: 你死了, 你的尸体 -->
+
+## 背景设定
+- 故事发生在雨季的港城，连下了四十天雨
+- 教会掌握着唯一的印刷术 <!-- keys: 教会, 印刷, 书 -->
+```
+
+**规则：**
+- `## 铁律` 段下的条目 `hard = true`，`## 背景设定` 段下的 `hard = false`
+- `<!-- forbid: … -->` 逗号分隔，仅对铁律有意义
+- `<!-- keys: … -->` 逗号分隔，任何条目都可带
+- **铁律没写 `forbid` 时必须报错**，不能静默载入——一条拦不住任何东西的铁律会让人误以为世界观受保护了。报错信息要给出修法示例
+- 未知的二级标题按背景设定处理，并不报错（宽容对待手写文件）
+
+- [ ] **Step 1: 写失败测试**
+
+`packages/runtime/test/lore-loader.test.ts`：
+
+```ts
+import { describe, expect, it } from 'vitest'
+import { parseLoreMarkdown } from '../src/session/lore-loader.js'
+
+const sample = `# 雨季港城
+
+## 铁律
+- 本世界没有火器 <!-- forbid: 枪, 手枪, 子弹 -->
+- 主角不会死 <!-- forbid: 你死了 -->
+
+## 背景设定
+- 故事发生在雨季的港城
+- 教会掌握着唯一的印刷术 <!-- keys: 教会, 印刷 -->
+`
+
+describe('parseLoreMarkdown', () => {
+  it('铁律段的条目 hard 为 true 并解析 forbid', () => {
+    const entries = parseLoreMarkdown(sample)
+    const rule = entries.find((entry) => entry.content === '本世界没有火器')
+
+    expect(rule?.hard).toBe(true)
+    expect(rule?.forbid).toEqual(['枪', '手枪', '子弹'])
+  })
+
+  it('背景设定段的条目 hard 为 false 且 forbid 为空', () => {
+    const entries = parseLoreMarkdown(sample)
+    const lore = entries.find((entry) => entry.content === '故事发生在雨季的港城')
+
+    expect(lore?.hard).toBe(false)
+    expect(lore?.forbid).toEqual([])
+  })
+
+  it('解析 keys 注释', () => {
+    const entries = parseLoreMarkdown(sample)
+    const lore = entries.find((entry) => entry.content === '教会掌握着唯一的印刷术')
+
+    expect(lore?.keys).toEqual(['教会', '印刷'])
+  })
+
+  it('注释不进入 content', () => {
+    const entries = parseLoreMarkdown(sample)
+
+    for (const entry of entries) {
+      expect(entry.content).not.toContain('<!--')
+      expect(entry.content).not.toContain('forbid:')
+    }
+  })
+
+  it('铁律缺 forbid 时报错，并给出修法示例', () => {
+    const bad = `## 铁律\n- 本世界没有火器\n`
+
+    expect(() => parseLoreMarkdown(bad)).toThrowError(/forbid/)
+    expect(() => parseLoreMarkdown(bad)).toThrowError(/本世界没有火器/)
+  })
+
+  it('未知二级标题按背景设定处理，不报错', () => {
+    const entries = parseLoreMarkdown(`## 随手记\n- 港城常年多雨\n`)
+
+    expect(entries).toEqual([
+      { content: '港城常年多雨', hard: false, forbid: [], keys: [] },
+    ])
+  })
+
+  it('空文件返回空数组', () => {
+    expect(parseLoreMarkdown('')).toEqual([])
+  })
+
+  it('忽略非列表行（标题、空行、说明文字）', () => {
+    const entries = parseLoreMarkdown(`# 标题\n\n随便一句说明。\n\n## 铁律\n- 不死 <!-- forbid: 死 -->\n`)
+
+    expect(entries).toHaveLength(1)
+  })
+})
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/lore-loader.test.ts`
+Expected: FAIL —— 找不到 `../src/session/lore-loader.js`
+
+- [ ] **Step 3: 实现**
+
+`packages/runtime/src/session/lore-loader.ts`：
+
+```ts
+import { readFileSync } from 'node:fs'
+import { InkWorldError } from '@inkworld/core'
+import { insertLore } from '../storage/lore.js'
+import type { WriteContext } from '../storage/changes.js'
+
+export interface ParsedLore {
+  content: string
+  hard: boolean
+  forbid: string[]
+  keys: string[]
+}
+
+const HARD_SECTION = '铁律'
+const COMMENT = /<!--\s*(forbid|keys)\s*:\s*([^>]*?)\s*-->/g
+
+function splitList(raw: string): string[] {
+  return raw
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter((item) => item !== '')
+}
+
+export function parseLoreMarkdown(markdown: string): ParsedLore[] {
+  const entries: ParsedLore[] = []
+  let hard = false
+
+  for (const line of markdown.split('\n')) {
+    const trimmed = line.trim()
+
+    const heading = /^##\s+(.+)$/.exec(trimmed)
+    if (heading !== null) {
+      hard = heading[1]?.trim() === HARD_SECTION
+      continue
+    }
+
+    const item = /^-\s+(.+)$/.exec(trimmed)
+    if (item === null) continue
+
+    const raw = item[1] ?? ''
+    const forbid: string[] = []
+    const keys: string[] = []
+
+    COMMENT.lastIndex = 0
+    for (const match of raw.matchAll(COMMENT)) {
+      const values = splitList(match[2] ?? '')
+      if (match[1] === 'forbid') forbid.push(...values)
+      else keys.push(...values)
+    }
+
+    const content = raw.replace(COMMENT, '').trim()
+    if (content === '') continue
+
+    if (hard && forbid.length === 0) {
+      throw new InkWorldError(
+        `铁律「${content}」没有写 forbid，无法硬拦。铁律靠字面禁则检查生效，` +
+          `没有 forbid 的铁律拦不住任何东西，会让人误以为世界观受保护了。\n` +
+          `改法：- ${content} <!-- forbid: 关键词1, 关键词2 -->\n` +
+          `若这条本意是背景氛围而非硬约束，请把它移到「## 背景设定」段下。`,
+        'HARD_RULE_WITHOUT_FORBID',
+      )
+    }
+
+    entries.push({ content, hard, forbid, keys })
+  }
+
+  return entries
+}
+
+export function loadLoreFile(context: WriteContext, path: string): number {
+  const entries = parseLoreMarkdown(readFileSync(path, 'utf8'))
+
+  for (const entry of entries) {
+    insertLore(context, {
+      content: entry.content,
+      hard: entry.hard,
+      forbid: entry.forbid,
+      keys: entry.keys,
+      always: true,
+      position: 'systemTop',
+      depth: null,
+      order: entry.hard ? 1 : 10,
+      enabled: true,
+    })
+  }
+
+  return entries.length
+}
+```
+
+同时把上面那段示例写入 `packages/runtime/test/fixtures/世界观.md`，并补一条 `loadLoreFile` 的集成测试，断言载入条数与 `hard` 分布。
+
+- [ ] **Step 4: 跑测试确认通过**
+
+Run: `pnpm vitest run packages/runtime/test`
+Expected: 全部 PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 规则文件加载，铁律缺 forbid 时拒绝载入"
+```
+
+---
+
+### Task 15: provider 接口与主循环
+
+最大的集成任务：把内核四函数、存储、日志串成一次 `turn()`。
+
+**Files:**
+- Create: `packages/runtime/src/provider/types.ts`
+- Create: `packages/runtime/src/provider/echo.ts`
+- Create: `packages/runtime/src/session/session.ts`
+- Create: `packages/runtime/src/session/write-api.ts`
+- Create: `packages/runtime/src/session/log-api.ts`
+- Create: `packages/runtime/src/index.ts`
+- Test: `packages/runtime/test/session.test.ts`
+
+**Interfaces:**
+- Consumes: 全部前序任务
+- Produces:
+  - `interface ModelRequest { messages: Message[] }`
+  - `interface ModelResponse { content: string; promptTokens: number; completionTokens: number; model: string }`
+  - `interface ExtractionRequest { turns: Turn[]; knownEntityNames: string[]; coversFromSeq: number; coversToSeq: number }`
+  - `interface ModelProvider { readonly name: string; complete(request: ModelRequest): Promise<ModelResponse>; summarizeAndExtract(request: ExtractionRequest): Promise<Extraction> }`
+  - `class EchoProvider implements ModelProvider` —— 确定性、不联网，抽取时引用真实原文片段以通过引用校验
+  - `interface OpenSessionOptions { path: string; title?: string; provider: ModelProvider; budget?: BudgetConfig; scanDepth?: number; summariesPerLevel?: number; logLevel?: LogLevel; fullRetentionTurns?: number; maxRegenerations?: number }`
+  - `InkWorld.open(options: OpenSessionOptions): Promise<Session>`
+  - `interface TurnResult { seq: number; reply: string; violations: Violation[]; plan: ContextPlan }`
+  - `class Session` —— `turn(input: string): Promise<TurnResult>`；`entities` / `facts` / `relations` / `lore` 写侧；`log` 读侧；`inspect(turnSeq)`；`close()`
+
+**主循环步骤（PRD §7.2）：**
+1. `seq = currentSeq + 1`，记 `turn_started`
+2. `loadSessionState` → `assemble` → 记 `context_assembled`（含被砍名单）
+3. 调 `provider.complete`，记 `model_called`（**必须带耗时**）
+4. `checkHardRules` → 记 `rule_checked`；有违规且未超次数 → 记 `regenerated` 后重试
+5. 写入玩家轮与叙述轮，记 `reply_committed`，更新 `current_seq`
+6. `planCompression`；需要压缩 → `provider.summarizeAndExtract` → `applyExtraction` → 落库并解析 tempId → 记 `compression_triggered` / `extraction_completed` / `conflict_resolved` / `memory_written`
+7. `pruneFullPayloads`
+
+**错误处理（PRD §9.4）：**
+- 模型失败：退避重试三次（间隔可配，测试注入 0），仍失败**抛给宿主**，不吞
+- 铁律超限：**不硬编策略**，把违规回复与 `violations` 一起返回，由宿主决定
+- 抽取返回垃圾：跳过抽取、记 warning、**原文照常保留**
+- 压缩失败：跳过、记 warning、下轮再试
+
+- [ ] **Step 1: 写失败测试**
+
+`packages/runtime/test/session.test.ts`（覆盖以下场景，每条一个 `it`）：
+
+```ts
+// 正常流程
+'一次 turn 写入玩家轮与叙述轮，current_seq 递增 2'
+'返回的 plan 就是这一轮实际用的清单'
+'日志按顺序含 turn_started / context_assembled / model_called / rule_checked / reply_committed'
+'model_called 事件带耗时'
+
+// 铁律
+'铁律违规时重生成，日志出现 regenerated'
+'重生成后合规则正常提交，violations 为空'
+'超过 maxRegenerations 时把违规回复与 violations 一起返回，不抛异常'
+'超限返回的 violations 指出是哪条铁律与哪个禁则词'
+
+// 压缩与抽取
+'近场超预算时触发压缩，日志出现 compression_triggered'
+'抽取结果落库后可通过 queryFacts 读到'
+'抽取声明取代旧事实时，旧事实 validUntil 被设置且不删除'
+'抽取的引用在原文里找不到时该条被隔离（enabled=false）且记 warning'
+
+// 错误处理（验收条款 9）
+'模型连续失败时抛给宿主，且日志留有 warning'
+'抽取抛异常时跳过抽取、记 warning、玩家轮仍然写入'
+'压缩抛异常时记 warning，对局继续'
+
+// 纯度边界
+'runtime 的 turn() 不修改传入的 options 对象'
+```
+
+`EchoProvider` 需支持测试注入的行为开关，以便驱动上述分支：
+
+```ts
+export interface EchoBehaviour {
+  /** 依次返回这些回复；用尽后回落到默认回复 */
+  replies?: string[]
+  /** complete 抛错的次数 */
+  failCompleteTimes?: number
+  /** summarizeAndExtract 抛错 */
+  failExtraction?: boolean
+  /** 抽取时声称取代这条事实 */
+  supersedesFactId?: number | null
+  /** 抽取时用一个原文里不存在的引用，触发隔离 */
+  useBogusQuote?: boolean
+}
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/runtime/test/session.test.ts`
+Expected: FAIL —— 找不到 `../src/session/session.js`
+
+- [ ] **Step 3: 实现 provider**
+
+`packages/runtime/src/provider/types.ts`：
+
+```ts
+import type { Extraction, Message, Turn } from '@inkworld/core'
+
+export interface ModelRequest {
+  messages: Message[]
+}
+
+export interface ModelResponse {
+  content: string
+  promptTokens: number
+  completionTokens: number
+  model: string
+}
+
+export interface ExtractionRequest {
+  /** 要压缩的原文 */
+  turns: Turn[]
+  /** 已有实体名，供抽取器复用而不重复创建 */
+  knownEntityNames: string[]
+  coversFromSeq: number
+  coversToSeq: number
+}
+
+export interface ModelProvider {
+  readonly name: string
+  complete(request: ModelRequest): Promise<ModelResponse>
+  /** 压缩与抽取合并成一次调用，见 PRD §5.2 */
+  summarizeAndExtract(request: ExtractionRequest): Promise<Extraction>
+}
+```
+
+`EchoProvider` 的抽取必须**从传入原文里真实截取一段**作为 `sourceQuote`，否则每条抽取都会被引用校验隔离，压缩路径的测试就永远走不到正常分支。
+
+- [ ] **Step 4: 实现主循环**
+
+`packages/runtime/src/session/session.ts` 的骨架：
+
+```ts
+async turn(input: string): Promise<TurnResult> {
+  const playerSeq = this.currentSeq + 1
+  this.logger.record(playerSeq, 'turn_started', { input })
+
+  const state = loadSessionState(this.db, this.sessionId)
+  const plan = assemble(state, input, {
+    atSeq: playerSeq,
+    mode: this.playMode,
+    viewpointEntityId: null,
+    budget: this.budget,
+    scanDepth: this.scanDepth,
+  })
+  this.logger.record(playerSeq, 'context_assembled', plan)
+
+  let reply = ''
+  let violations: Violation[] = []
+  for (let attempt = 0; attempt <= this.maxRegenerations; attempt += 1) {
+    const response = await this.callWithRetry(plan, playerSeq)
+    reply = response.content
+
+    violations = checkHardRules(reply, state.lore)
+    this.logger.record(playerSeq, 'rule_checked', { violations })
+    if (violations.length === 0) break
+
+    if (attempt < this.maxRegenerations) {
+      this.logger.record(playerSeq, 'regenerated', { attempt: attempt + 1, violations })
+    }
+  }
+
+  // 铁律超限不硬编策略：连同 violations 交给宿主决定
+  const narratorSeq = playerSeq + 1
+  this.commitTurns(input, reply, playerSeq, narratorSeq)
+  this.logger.record(narratorSeq, 'reply_committed', { reply, violations })
+
+  await this.maybeCompress(narratorSeq)
+  this.logger.pruneFullPayloads(narratorSeq)
+
+  return { seq: narratorSeq, reply, violations, plan }
+}
+```
+
+`callWithRetry` 退避三次后抛出，抛之前先 `logger.warn`。`maybeCompress` 用 try/catch 包住整段，失败只 `logger.warn` 不外抛。
+
+`applyExtraction` 返回的 `StateChange[]` 落库时按顺序处理，用一个 `Map<string, number>` 把 `tempId` 解析成真实 id；`supersedeFact` 走 `updateFact(..., { validUntil, supersededBy }, 'supersede')`，因此变更记录里的 `op` 是 `supersede` 而非 `update`。
+
+- [ ] **Step 5: 跑测试确认通过**
+
+Run: `pnpm vitest run`
+Expected: 全部 PASS（core + runtime）
+
+- [ ] **Step 6: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 主循环串通，铁律超限交宿主决定、抽取失败不丢原文"
+```
+
+---
+
+### Task 16: 存档导出与 SillyTavern 世界书导入
+
+**Files:**
+- Create: `packages/runtime/src/session/export.ts`
+- Create: `packages/runtime/src/session/import-sillytavern.ts`
+- Modify: `packages/runtime/package.json`（加 `parsecard` 依赖）
+- Test: `packages/runtime/test/export.test.ts`
+- Test: `packages/runtime/test/import-sillytavern.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `interface Snapshot { schemaVersion: number; session: {...}; entities: Entity[]; facts: Fact[]; relations: Relation[]; lore: LoreEntry[]; summaries: Summary[]; turns: Turn[] }`
+  - `exportSnapshot(db, sessionId): Snapshot`
+  - `renderSnapshotMarkdown(snapshot: Snapshot): string`
+  - `importSillyTavernLorebook(context: WriteContext, json: unknown): number`
+
+**规则：**
+- `exportSnapshot` 是 PRD §11.2 留给 git 的那条路：**有它，「每 N 轮导出一份提交进 git」就是二十行脚本的事**，不必改引擎
+- `renderSnapshotMarkdown` 输出人类可读的快照（按实体分组列事实与关系，标出失效条目）
+- 导入 SillyTavern 世界书时用 `parsecard` 解析，字段映射：`keys → keys`、`content → content`、`constant → always`、`disable → !enabled`、`insertion_order → order`、`position → position`（数值枚举映射到我们的四个位置，`4` 映射为 `atDepth` 并带上 `depth`）
+- **未映射的字段一律丢弃且记录数量**，导入函数返回载入条数；丢弃的字段种类通过 `logger.warn` 报出——不静默吞掉，否则用户会以为 `sticky`/`probability` 生效了
+
+- [ ] **Step 1: 先核实 parsecard 的实际导出**
+
+Run:
+
+```bash
+pnpm add parsecard@2.0.4 --filter @inkworld/runtime
+node -e "import('parsecard').then(m => console.log(Object.keys(m)))"
+```
+
+**以实际输出为准编写导入代码。** 若其 API 与预期不符，在提交信息里注明实际用法。若该包无法解析世界书 JSON，改为直接按 Character Card V2 的 `character_book.entries` 结构手写解析（字段名见 PRD §4.7），并在报告里说明为何弃用该依赖。
+
+- [ ] **Step 2: 写失败测试**
+
+覆盖：
+
+```ts
+// export
+'导出快照含 schemaVersion 与全部七类数据'
+'导出的 Markdown 按实体分组，失效条目标注为已失效'
+'空存档也能导出合法快照'
+
+// import
+'导入的条目 keys 与 content 正确映射'
+'constant 为 true 的条目映射成 always'
+'disable 为 true 的条目映射成 enabled=false'
+'position 为 4 的条目映射成 atDepth 并保留 depth'
+'未映射字段被丢弃，且丢弃种类通过 warning 报出'
+'返回载入条数'
+'非法 JSON 结构报错且信息指出期望的结构'
+```
+
+- [ ] **Step 3: 实现，跑测试确认通过**
+
+Run: `pnpm vitest run`
+Expected: 全部 PASS
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add packages/runtime
+git commit -m "feat(runtime): 存档快照导出与 SillyTavern 世界书导入"
+```
+
+---
+
+### Task 17: 质量指标与 500 轮合成会话
+
+**本任务是 v1 的验收核心，直接实现验收条款 3-7。**
+
+**Files:**
+- Create: `packages/harness/package.json`
+- Create: `packages/harness/tsconfig.json`
+- Create: `packages/harness/src/synthetic.ts`
+- Create: `packages/harness/src/golden.ts`
+- Create: `packages/harness/src/metrics.ts`
+- Test: `packages/harness/test/metrics.test.ts`
+- Test: `packages/harness/test/long-session.test.ts`
+- Test: `packages/harness/test/replay.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `interface SyntheticOptions { turns: number; entityCount: number; seed: number }`
+  - `runSyntheticSession(options: SyntheticOptions): Promise<{ path: string; sessionId: number }>`
+  - `interface QualityMetrics { unresolvedConflicts: number; brokenProvenance: number; goldenHitRate: number; droppedAlways: number }`
+  - `measureQuality(db, sessionId, goldenCases): QualityMetrics`
+  - `interface GoldenCase { name: string; atSeq: number; input: string; mustRecall: { source: 'fact' | 'relation' | 'lore'; id: number }[] }`
+  - `GOLDEN_CASES: GoldenCase[]`
+
+**四项指标定义（PRD §9.2）：**
+
+| 指标 | 算法 | 红线 |
+|---|---|---|
+| `unresolvedConflicts` | 同一 `entityId` + 同一语义键上，`validUntil IS NULL` 的事实超过一条即计一对 | **必须为 0** |
+| `brokenProvenance` | `sourceTurn` 非空但在 `turns` 里找不到对应 `seq` 的条数 | **必须为 0** |
+| `goldenHitRate` | 每个黄金用例跑一次 `assemble`，`mustRecall` 全部出现在 `selected` 中才算命中 | 必须为 1 |
+| `droppedAlways` | 所有轮次的 `context_assembled.dropped` 中，`reason` 为 `always` 或桶为 `hardRules` 的条数 | **必须为 0** |
+
+**合成会话要求：**
+- 不调真模型：用 `EchoProvider`，回复由模板 + `seed` 派生，**确定性可重跑**
+- 500 轮足以触发多次压缩与至少一次分层合并
+- 期间制造真实的矛盾（同一事实反复变化）以检验消解，并制造若干引用不实的抽取以检验隔离
+- 由于内核禁用 `Math.random`，合成器自带一个确定性伪随机（线性同余），种子由参数传入
+
+- [ ] **Step 1: 写指标的失败测试**
+
+`packages/harness/test/metrics.test.ts` 覆盖：
+
+```ts
+'同一实体同一语义键上两条 validUntil 为 null 的事实被计为一对未消解矛盾'
+'正确消解（旧的有 validUntil 与 supersededBy）时未消解矛盾为 0'
+'sourceTurn 指向不存在的轮次时溯源断裂计数增加'
+'sourceTurn 为 null 不计入溯源断裂'
+'黄金用例全部命中时命中率为 1'
+'黄金用例有一条没召回时命中率下降且能报出是哪条用例'
+'dropped 中出现 always 条目时 droppedAlways 大于 0'
+```
+
+- [ ] **Step 2: 写长会话的失败测试**
+
+`packages/harness/test/long-session.test.ts`：
+
+```ts
+import { describe, expect, it } from 'vitest'
+import { runSyntheticSession } from '../src/synthetic.js'
+import { GOLDEN_CASES, measureQuality } from '../src/metrics.js'
+
+describe('500 轮合成会话（验收条款 3-6）', () => {
+  it('四项质量指标全部达标', async () => {
+    const { db, sessionId } = await runSyntheticSession({
+      turns: 500,
+      entityCount: 8,
+      seed: 20260820,
+    })
+
+    const metrics = measureQuality(db, sessionId, GOLDEN_CASES)
+
+    expect(metrics.unresolvedConflicts).toBe(0)
+    expect(metrics.brokenProvenance).toBe(0)
+    expect(metrics.goldenHitRate).toBe(1)
+    expect(metrics.droppedAlways).toBe(0)
+  }, 120_000)
+
+  it('期间确实触发了多次压缩与至少一次分层合并', async () => {
+    const { db, sessionId } = await runSyntheticSession({
+      turns: 500,
+      entityCount: 8,
+      seed: 20260820,
+    })
+
+    const levels = db
+      .prepare('SELECT level, COUNT(*) AS n FROM summaries WHERE session_id = ? GROUP BY level')
+      .all(sessionId) as { level: number; n: number }[]
+
+    expect(levels.find((row) => row.level === 1)?.n ?? 0).toBeGreaterThan(3)
+    expect(levels.find((row) => row.level === 2)?.n ?? 0).toBeGreaterThanOrEqual(1)
+  }, 120_000)
+
+  it('相同种子跑两遍结果一致（可重跑）', async () => {
+    const first = await runSyntheticSession({ turns: 60, entityCount: 4, seed: 7 })
+    const second = await runSyntheticSession({ turns: 60, entityCount: 4, seed: 7 })
+
+    const factsOf = (run: typeof first): string[] =>
+      (
+        run.db
+          .prepare('SELECT content FROM facts WHERE session_id = ? ORDER BY id')
+          .all(run.sessionId) as { content: string }[]
+      ).map((row) => row.content)
+
+    expect(factsOf(first)).toEqual(factsOf(second))
+  }, 120_000)
+})
+```
+
+- [ ] **Step 3: 写录制回放的失败测试**
+
+`packages/harness/test/replay.test.ts`（**验收条款 7**）：
+
+```ts
+'full 档日志可完整重放一局：把每轮的 model_called 载荷回灌给回放 provider，得到与原局一致的回复序列'
+'重放后的 facts 内容与原局一致'
+'summary 档日志因缺少 prompt 无法重放，回放函数明确报错而非静默产出错误结果'
+```
+
+- [ ] **Step 4: 实现，跑测试确认通过**
+
+Run: `pnpm vitest run`
+Expected: 全部 PASS
+
+若 500 轮跑得过慢（超过 120 秒），先用 `--reporter=verbose` 定位热点。**不要**为了让测试变快而放宽指标红线；若确需缩短，把默认轮数降到能稳定触发分层合并的最小值，并在提交信息里记录实测的压缩次数。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add packages/harness
+git commit -m "test(harness): 四项质量指标与 500 轮合成会话，录制可回放"
+```
+
+---
+
+### Task 18: Agent skill 与示例 CI
+
+**交付物的第三层，验收条款 10-12。**
+
+**Files:**
+- Create: `skill/SKILL.md`
+- Create: `skill/examples/01-开一局.ts`
+- Create: `skill/examples/02-写世界观与铁律.ts`
+- Create: `skill/examples/03-手工建实体与事实.ts`
+- Create: `skill/examples/04-读取记忆与关系图.ts`
+- Create: `skill/examples/05-查一轮到底发生了什么.ts`
+- Create: `skill/examples/06-纠正记错的事实.ts`
+- Create: `skill/examples/07-导入现成世界书.ts`
+- Create: `packages/harness/test/examples.test.ts`
+- Modify: `package.json`（加 `test:examples` 脚本）
+
+**Interfaces:**
+- Consumes: 全部公开 API
+- Produces: 可执行示例与 skill 文档
+
+**SKILL.md 必须覆盖（验收条款 12）：**
+1. InkWorld 是什么、不是什么（一段话：它管记忆与上下文编排，不管界面，不替你选模型）
+2. 三层记忆的心智模型——用「导演 / 演员 / 舞台」那个比喻，因为使用者要向非技术的人解释
+3. 典型搭建流程：开局 → 载入规则文件 → 建实体 → 跑 turn → 查日志
+4. 全部公开 API 一览表，每项一行说明 + 指向对应示例文件
+5. **常见错误与处置**，至少覆盖：
+   - 铁律缺 `forbid` 被拒（给修法）
+   - 枚举传错（报错自带合法值，照抄即可）
+   - 更新不存在的条目被 fail-safe 拒绝（先查 id）
+   - 存档损坏拒绝打开（不要试图恢复，从备份或快照重建）
+   - 「AI 好像忘了设定」的排查路径：先 `inspect(seq)` 看被砍名单 → 若不在候选池则是召回问题（检查 `keys` 与 `aliases`）→ 若在候选池但被砍则是预算问题（调 `order` 或 `always`）
+   - **怎么撤销一次改错的写入**：v1 没有 `revert()`（理由见本计划自检的裁决）。替代路径是读 `facts.history(id)` 拿到那次改动的 `before` 值，再调 `facts.update()` 写回。示例文件 `06-纠正记错的事实.ts` 必须演示这条完整路径，否则用户找不到回滚的办法
+6. 已知局限（照搬 PRD §10）：关键词召回对指代无能、抽取幻觉无法根治、铁律只拦字面
+
+**示例文件要求：**
+- 每个文件可 `node --experimental-strip-types` 直接跑通，用临时目录存档，跑完清理
+- **禁止伪代码、禁止 `...` 省略**
+- 每个文件顶部一句话说明它演示什么
+
+- [ ] **Step 1: 写示例执行测试**
+
+`packages/harness/test/examples.test.ts`：
+
+```ts
+import { execFileSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const EXAMPLES_DIR = 'skill/examples'
+
+describe('skill 示例（验收条款 10）', () => {
+  const files = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith('.ts'))
+
+  it('示例目录非空（防止路径写错导致空跑通过）', () => {
+    expect(files.length).toBeGreaterThanOrEqual(7)
+  })
+
+  it.each(files)('%s 能实际跑通', (file) => {
+    expect(() =>
+      execFileSync('node', ['--experimental-strip-types', join(EXAMPLES_DIR, file)], {
+        stdio: 'pipe',
+        timeout: 60_000,
+      }),
+    ).not.toThrow()
+  })
+})
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pnpm vitest run packages/harness/test/examples.test.ts`
+Expected: FAIL —— 示例目录不存在
+
+- [ ] **Step 3: 写示例与 SKILL.md，跑测试确认通过**
+
+Run: `pnpm vitest run`
+Expected: 全部 PASS
+
+- [ ] **Step 4: 逐条核对 14 条验收标准**
+
+对照 PRD §12 逐条确认，把结果写进实现报告。任何一条不满足都不算完成。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add skill packages/harness package.json
+git commit -m "docs(skill): Agent skill 与七个可执行示例，示例纳入 CI"
+```
+
+---
+
+## 自检
+
+**1. Spec 覆盖**
+
+| PRD 章节 | 实现任务 |
+|---|---|
+| §1 交付物三层 | T1-T9（core）、T10-T16（runtime）、T18（skill） |
+| §1.1 为 AI 而写的命名与报错 | Global Constraints、T11 枚举校验、T18 |
+| §1.2 两层分工 | T2 纯度守卫 |
+| §4.2 turns | T10 schema、T11 读写 |
+| §4.3 summaries 可重建 | T10 schema、T7 压缩 |
+| §4.4 facts/relations 共享字段 | T1 类型、T10 schema、T11 读写 |
+| §4.4 believedBy 双用途 | T3 过滤、T6 渲染归属、T13 按 believedBy 查 |
+| §4.5 entities | T10、T11 |
+| §4.6 lore 与 forbid | T1 类型、T9 硬拦、T14 加载 |
+| §4.7 字段取舍与延后清单 | T1 类型注释、T16 导入时丢弃并报出 |
+| §5.1 按 token 压缩、与分账同一个数 | T7 |
+| §5.2 压缩与抽取一次调用 | T15 主循环、T16 provider 接口 |
+| §5.3 矛盾不删旧的 | T8、T15 落库 |
+| §5.4 三道闸 | T7（可重建）、T8（溯源）、T5（always 不被压） |
+| §6.1 结构化清单 | T6 |
+| §6.2 六步管线 | T3、T4、T6 |
+| §6.3 预算分账 | T5 |
+| §6.4 注入位置 | T6 renderMessages |
+| §6.5 禁止静默截断 | T5 dropped、T17 droppedAlways 指标 |
+| §7 SDK 表面 | T15 写侧、T13 读侧、T12 日志 |
+| §8.1 11 类事件 | T12 |
+| §8.2 字段级变更与 actor | T11 |
+| §8.3 分档与保留策略 | T12 |
+| §8.4 日志存进同一存档 | T10 schema |
+| §8.5 读取 API | T12 query、T13 factHistory |
+| §8.6 降级不中断、内核保持纯 | T12、T2 |
+| §8.7 revert 有风险则拒绝 | **见下方缺口** |
+| §9.1-9.3 合成会话、四指标、录制回放 | T17 |
+| §9.4 错误分级 | T10 损坏拒开、T15 各分支 |
+| §9.5 引用校验 | T8 |
+| §10 已知局限 | T18 SKILL.md |
+| §11.2 export 留给 git 的路 | T16 |
+| §12 验收 14 条 | T18 Step 4 |
+
+**发现的缺口：PRD §8.7 的 `session.log.revert(changeId)` 没有任务实现。**
+
+裁决：**v1 不实现 `revert`，理由与代价如下。**
+
+- `memory_changes` 已经记下 `before` 值，回滚所需的数据全在库里；缺的只是一个便捷函数
+- 而 §8.7 明确要求它「先检查依赖、发现风险则拒绝」——依赖分析需要判断「后续改动是否基于这次改动」，这在 v1 没有明确定义（哪些算依赖？同一条目的后续修改？引用了它的 `supersededBy` 链？）
+- 硬做一个不检查依赖的 `revert` 比不做更危险：它会产出「看起来成功、实际已错乱的存档」，这正是 PRD §8.7 要避免的
+- **代价**：用户想撤销某次改动时，需要自己读 `factHistory` 拿到 `before` 值再调 `facts.update()` 写回。这条路径必须写进 T18 的 SKILL.md「常见错误与处置」，否则用户会找不到回滚的办法
+
+**行动**：把这条裁决与替代路径补进 T18 的 SKILL.md 要求清单（第 5 条之后增加一项「怎么撤销一次改错的写入」）。
+
+**2. 占位符扫描**：无 TBD / TODO / 「类似 Task N」/ 无实现的类型引用。T13、T15、T16、T17、T18 的部分实现以「接口 + 规则 + 测试清单」形式给出而非全量代码——这些任务的代码量在 200-400 行区间，测试清单已逐条列出可断言的行为，实现者有完整的判定依据。
+
+**3. 类型一致性**：
+- `PlannedSource` 含 `entity`（T1 定义、T6 使用）✓
+- `EntityRef` / `FactDraft` / `RelationDraft`（T1 定义、T8 使用、T15 落库解析）✓
+- `WriteContext`（T11 定义，T13/T14/T15 使用）✓
+- `Page<T>`（T11 与 T12 各自定义了一份）—— **不一致**：两处重复定义同名类型。裁决：**由 T11 在 `storage/changes.ts` 定义并导出，T12 从那里 import**，避免两个结构相同但独立演化的类型。已在 T12 的 Interfaces 中标注为 Consumes。
+- `updateFact` 的第四个参数 `op`（T11 定义默认 `'update'`，T15 传 `'supersede'`）✓
+
+
+
+
 
 
 

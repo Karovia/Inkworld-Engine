@@ -1,4 +1,8 @@
 {
+  // 本 config 带着 node 类型重新检查 packages/*/src/**，因此 core 的 types: [] 闸门
+  // 依赖根 package.json 里 "tsc --build && tsc -p tsconfig.test.json" 的先后顺序：
+  // 先由 tsc --build 在无 node 类型的环境下检查 core src，再由本 config 检查测试。
+  // 调换顺序、或只跑本 config，core src 就会在 process 可见的环境下过检，闸门失效。
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,

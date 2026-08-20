@@ -5,12 +5,24 @@ import { describe, expect, it } from 'vitest'
 /**
  * 内核禁止 import 的 Node 内置模块。
  *
- * 必须同时匹配带 `node:` 前缀与不带前缀两种写法：`import { readFileSync } from 'fs'`
+ * 必须同时覆盖裸名与 `node:` 前缀两种写法：`import { readFileSync } from 'fs'`
  * 是完全合法的说明符，只比对 `'node:fs'` 这类字面量会把更常见的旧式写法整批漏掉
  * —— 漏掉的恰恰是无意犯错的那一类。
+ *
+ * 除 `from` 外还必须覆盖三种同样属于「无意就会写出」的形式，它们都没有 `from`：
+ * 子路径 `'node:fs/promises'`（现代 Node 读写文件最常见的写法）、
+ * 副作用导入 `import 'fs'`、动态导入 `await import('node:fs')`。
+ * 每一种都有对应的常驻断言（见 describe('禁用模块正则')），
+ * 日后有人收窄这个正则会立刻显形。
+ *
+ * 无 `g` 标志是有意的：带 `g` 的正则 `.test()` 会记住 `lastIndex`，
+ * 跨文件复用同一个实例会隔一个文件漏检一次。
  */
-const FORBIDDEN_MODULE_PATTERN =
-  /from\s+['"](node:)?(fs|net|http|https|child_process|sqlite)['"]|require\(\s*['"](node:)?(fs|net|http|https|child_process|sqlite)['"]\s*\)/
+const FORBIDDEN_MODULES = 'fs|net|http|https|child_process|sqlite'
+const FORBIDDEN_MODULE_PATTERN = new RegExp(
+  `(?:from|import)\\s*\\(?\\s*['"](?:node:)?(?:${FORBIDDEN_MODULES})(?:/[^'"]*)?['"]` +
+    `|require\\(\\s*['"](?:node:)?(?:${FORBIDDEN_MODULES})(?:/[^'"]*)?['"]\\s*\\)`,
+)
 
 /** 内核禁止 import 的工作区包。见 Global Constraints「内核纯度」 */
 const FORBIDDEN_WORKSPACE_PACKAGE = '@inkworld/runtime'
@@ -39,8 +51,28 @@ const FORBIDDEN_NONDETERMINISM = [
  * 文档正是 `@param now - 调用方传入 Date.now() 的结果`。若扫整份文件文本，这行
  * 纯注释会被判成违规，后续任务写文档时会撞上莫名其妙的红灯。
  *
- * 有意不写完整的 JS 解析器，正则够用。`(?<!:)` 是为了不把 `'https://x'` 里的 `//`
- * 当成注释起点 —— 否则同一行后面的真实违规会被一起删掉而漏检。
+ * `(?<!:)` 是为了不把 `'https://x'` 里的 `//` 当成注释起点 —— 否则同一行后面的
+ * 真实违规会被一起删掉而漏检。
+ *
+ * ## 已知假阴性（实测确认，不是推测）
+ *
+ * 有意不写 JS tokenizer，因此下面三种形状会让真实的 `Date.now()` 被吞掉、
+ * 扫描**不**报违规。写在这里是为了让读者知道这道守卫保证什么、不保证什么 ——
+ * 一个有假阴性的守卫最危险的地方是被误当成密不透风：
+ *
+ * 1. 孤立的 `/*` 出现在行注释里，启动「吃到下一个 `*\/`」：
+ *    `// see /*` … `Date.now()` … `// end *\/`
+ * 2. 孤立的 `/*` 出现在字符串字面量里，同上：
+ *    `const a = '/*'` … `Date.now()` … `const b = '*\/'`
+ * 3. 协议相对 URL：`const u = '//cdn.x' + Date.now()`
+ *    —— `//` 前面是引号不是冒号，`(?<!:)` 不生效，整行后半被删。
+ *
+ * 这是正则方案的固有边界，不是可以靠调整剥离顺序修掉的：先剥行注释能修第 1 种，
+ * 但会破坏 `/* note // x *\/ code`（块注释里含 `//`）。没有 tokenizer 就没有
+ * 一种顺序是正确的。
+ *
+ * 真正的解法是 AST 层规则（ESLint `no-restricted-imports` / `no-restricted-globals`），
+ * 而不是继续往这里堆正则。
  */
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(?<!:)\/\/[^\n]*/g, '')
@@ -62,6 +94,33 @@ function collectSourceFiles(directory: string): string[] {
 function readCodeWithoutComments(file: string): string {
   return stripComments(readFileSync(file, 'utf8'))
 }
+
+describe('禁用模块正则', () => {
+  const caught = (source: string): boolean => FORBIDDEN_MODULE_PATTERN.test(source)
+
+  it.each([
+    ['单引号裸名', "import { readFileSync } from 'fs'"],
+    ['双引号裸名', 'import { readFileSync } from "fs"'],
+    ['node: 前缀', "import { readFileSync } from 'node:fs'"],
+    ['命名空间导入', "import * as fileSystem from 'node:fs'"],
+    ['require', "const fileSystem = require('fs')"],
+    ['node: 前缀子路径', "import { readFile } from 'node:fs/promises'"],
+    ['裸名子路径', "import { readFile } from 'fs/promises'"],
+    ['无 from 的副作用导入', "import 'fs'"],
+    ['动态导入', "await import('node:fs')"],
+  ])('抓得住：%s', (_name, source) => {
+    expect(caught(source)).toBe(true)
+  })
+
+  it.each([
+    ['自家相对路径', "import { countTokens } from './tokens.js'"],
+    ['唯一允许的外部包', "import { getEncoding } from 'js-tiktoken'"],
+    ['名字里含 fs 的无关包', "import fileWatcher from 'fsevents'"],
+    ['类型导入', "import type { Tiktoken } from 'js-tiktoken'"],
+  ])('放得过：%s', (_name, source) => {
+    expect(caught(source)).toBe(false)
+  })
+})
 
 describe('扫描前剥离注释', () => {
   const violatesNondeterminism = (source: string): boolean =>

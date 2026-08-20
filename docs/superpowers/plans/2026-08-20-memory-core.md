@@ -131,6 +131,8 @@ docs/superpowers/plans/                 本文件所在
 - Create: `package.json`
 - Create: `pnpm-workspace.yaml`
 - Create: `tsconfig.base.json`
+- Create: `tsconfig.json`（项目引用入口，见 Step 1）
+- Create: `tsconfig.test.json`（测试文件的类型检查，见 Step 1）
 - Create: `vitest.config.ts`
 - Create: `packages/core/package.json`
 - Create: `packages/core/tsconfig.json`
@@ -164,7 +166,7 @@ docs/superpowers/plans/                 本文件所在
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --build"
+    "typecheck": "tsc --build && tsc -p tsconfig.test.json"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
@@ -200,6 +202,41 @@ packages:
   }
 }
 ```
+
+`tsconfig.json` —— 项目引用入口。`tsc --build` 不带参数时只找 `./tsconfig.json`，
+而 `tsconfig.base.json` 是纯 extends 基座（无 `include`/`files`/`references`），不是一个 project。
+缺这个文件会让 `pnpm typecheck` 报 `TS5083: Cannot read file 'tsconfig.json'`：
+
+```json
+{ "files": [], "references": [{ "path": "packages/core" }] }
+```
+
+> **后续任务注意**：新增包时在 `references` 里追加一项。Task 10 建 `packages/runtime`
+> 时须把它加进来，否则 `pnpm typecheck` 不会检查 runtime 的类型。
+
+`tsconfig.test.json` —— **测试文件的类型检查**。各包的 `tsconfig.json` 只 `include` `src/**`，
+因此测试代码的类型错误对 `tsc --build` 和 `vitest`（esbuild 只剥类型不检查）**双双隐形**。
+这个洞很要命：测试正是断言类型契约的地方，把 `FactDraft.entity` 误写成裸 id、
+把 `Confidence` 写成 `'medium'`，测试仍会"通过"。
+
+```json
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false
+  },
+  "include": ["packages/*/src/**/*", "packages/*/test/**/*"]
+}
+```
+
+- `composite: false` + `declaration: false` 是必须的：composite 项目不允许 `noEmit`
+- 用 `packages/*` 通配，**新增包自动纳入**，T10 建 runtime 时不必改这个文件
+- 因此根 `package.json` 的 script 是 `"typecheck": "tsc --build && tsc -p tsconfig.test.json"`
+
+**验收方式**：在某个测试文件末尾插入 `const deliberateTypeError: number = "not a number"`，
+跑 `pnpm typecheck` 必须报 TS2322；删掉后再跑必须干净。只加配置不验证不算完成。
 
 `vitest.config.ts`：
 
@@ -666,7 +703,7 @@ Expected: 无错误
 - [ ] **Step 6: 提交**
 
 ```bash
-git add package.json pnpm-workspace.yaml tsconfig.base.json vitest.config.ts packages/core
+git add package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json tsconfig.json tsconfig.test.json vitest.config.ts packages/core
 git commit -m "feat(core): 工作区骨架、共享类型与枚举错误生成器"
 ```
 
@@ -3326,6 +3363,7 @@ git commit -m "feat(core): 铁律字面硬拦，内核四函数齐备"
 **Files:**
 - Create: `packages/runtime/package.json`
 - Create: `packages/runtime/tsconfig.json`
+- Modify: `tsconfig.json`（在 `references` 追加 `packages/runtime`，否则 `pnpm typecheck` 不检查本包）
 - Create: `packages/runtime/src/storage/schema.ts`
 - Create: `packages/runtime/src/storage/database.ts`
 - Test: `packages/runtime/test/database.test.ts`

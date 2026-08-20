@@ -217,8 +217,22 @@ id, sessionId, name, kind, aliases[], description, pinned, createdAt, updatedAt
 与上面两张分开存，三个理由：它是**作者写的**而非玩出来的；铁律需要 `hard: boolean` 触发硬拦检查；看板上「设定集」和「剧情事实」应分开显示。
 
 ```
-id, sessionId, content, hard, keys[], always, position, depth, order, enabled
+id, sessionId, content, hard, forbid[], keys[], always, position, depth, order, enabled
 ```
+
+#### `forbid[]` 为什么必须存在
+
+`checkHardRules(reply, lore)` 是**内核里的纯函数，不能调 LLM**。纯函数只能做确定性判断，所以铁律必须携带机器可校验的形式：
+
+```
+content: "本世界没有火器"
+hard:    true
+forbid:  ["枪", "手枪", "步枪", "子弹", "开火", "射击"]
+```
+
+`content` 是给 AI 看的软提示，`forbid[]` 是给引擎做硬拦的字面检查。
+
+**局限（与 §10.3 是同一枚硬币的两面）**：只能拦字面违规。若模型写「他掏出那件会喷火的铁器」就绕过去了。语义级校验需要额外一次 LLM 调用，属于延后项——届时它会落在 runtime 层，不会破坏内核纯度。
 
 ### 4.7 lorebook 字段的取舍
 

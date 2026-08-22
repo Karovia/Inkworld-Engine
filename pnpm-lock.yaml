@@ -24,6 +24,15 @@ importers:
         specifier: 1.0.21
         version: 1.0.21
 
+  packages/harness:
+    dependencies:
+      '@inkworld/core':
+        specifier: workspace:*
+        version: link:../core
+      '@inkworld/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+
   packages/runtime:
     dependencies:
       '@inkworld/core':

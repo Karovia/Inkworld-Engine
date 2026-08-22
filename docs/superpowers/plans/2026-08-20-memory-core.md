@@ -6385,7 +6385,8 @@ git commit -m "feat(runtime): 存档快照导出与 SillyTavern 世界书导入"
 ```ts
 import { describe, expect, it } from 'vitest'
 import { runSyntheticSession } from '../src/synthetic.js'
-import { GOLDEN_CASES, measureQuality } from '../src/metrics.js'
+import { GOLDEN_CASES } from '../src/golden.js'
+import { measureQuality } from '../src/metrics.js'
 
 describe('500 轮合成会话（验收条款 3-6）', () => {
   it('四项质量指标全部达标', async () => {

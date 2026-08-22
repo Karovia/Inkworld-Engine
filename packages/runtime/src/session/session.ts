@@ -83,6 +83,15 @@ export class Session {
     private readonly logger: Logger,
   ) {}
 
+  get id(): number {
+    return this.sessionId
+  }
+
+  /** 质量指标与排查工具需要直接查库；只读场景为主，改动后果自负 */
+  get database(): DatabaseSync {
+    return this.db
+  }
+
   /** 一轮对话。内部：拼清单 → 调模型 → 查铁律 → 存原文 → 该压缩时压缩并抽取 */
   async turn(input: string): Promise<TurnResult> {
     const state = loadSessionState(this.db, this.sessionId)
@@ -201,11 +210,35 @@ export class Session {
       this.logger.record(atSeq, 'compression_triggered', compression)
 
       const covered = state.turns.filter((turn) => compression.turnSeqs.includes(turn.seq))
+      // 分层合并时 turnSeqs 为空，覆盖区间必须取来源摘要的实际跨度 ——
+      // 否则 level-2 摘要只「覆盖」当前句，旧原文永远算未压缩，每轮都会重复压缩
+      const isMerge = compression.turnSeqs.length === 0 && compression.sourceSummaryIds.length > 0
+      let coversFromSeq: number
+      let coversToSeq: number
+      if (isMerge) {
+        const sources = state.summaries.filter((summary) =>
+          compression.sourceSummaryIds.includes(summary.id),
+        )
+        coversFromSeq = sources.reduce(
+          (min, summary) => Math.min(min, summary.coversFromSeq),
+          Number.POSITIVE_INFINITY,
+        )
+        coversToSeq = sources.reduce(
+          (max, summary) => Math.max(max, summary.coversToSeq),
+          Number.NEGATIVE_INFINITY,
+        )
+      } else {
+        coversFromSeq = compression.turnSeqs[0] ?? atSeq
+        coversToSeq = compression.turnSeqs.at(-1) ?? atSeq
+      }
+
       const extraction = await this.provider.summarizeAndExtract({
         turns: covered,
         knownEntityNames: state.entities.map((entity) => entity.name),
-        coversFromSeq: compression.turnSeqs[0] ?? atSeq,
-        coversToSeq: compression.turnSeqs.at(-1) ?? atSeq,
+        coversFromSeq,
+        coversToSeq,
+        targetLevel: compression.targetLevel,
+        sourceSummaryIds: compression.sourceSummaryIds,
       })
 
       const changes = applyExtraction(state, extraction, atSeq)

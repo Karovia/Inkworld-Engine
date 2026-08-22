@@ -1,1 +1,1 @@
-{ "files": [], "references": [{ "path": "packages/core" }, { "path": "packages/runtime" }] }
+{ "files": [], "references": [{ "path": "packages/core" }, { "path": "packages/runtime" }, { "path": "packages/harness" }] }

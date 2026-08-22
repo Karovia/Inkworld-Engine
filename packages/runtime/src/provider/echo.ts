@@ -88,11 +88,11 @@ export class EchoProvider implements ModelProvider {
 
     return {
       summary: {
-        level: 1,
+        level: request.targetLevel,
         coversFromSeq: request.coversFromSeq,
         coversToSeq: request.coversToSeq,
         content: first === undefined ? '【章摘要】合并生成' : `【摘要】${first.content}`,
-        sourceSummaryIds: [],
+        sourceSummaryIds: request.sourceSummaryIds,
         tokenCount: 10,
       },
       facts,

@@ -1,0 +1,11 @@
+{
+  "name": "@inkworld/harness",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "main": "./src/index.ts",
+  "dependencies": {
+    "@inkworld/core": "workspace:*",
+    "@inkworld/runtime": "workspace:*"
+  }
+}

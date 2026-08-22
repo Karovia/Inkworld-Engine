@@ -9,5 +9,12 @@
   "dependencies": {
     "@inkworld/core": "workspace:*",
     "parsecard": "2.0.4"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
   }
 }

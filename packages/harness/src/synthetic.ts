@@ -200,6 +200,9 @@ export async function runSyntheticSession(options: SyntheticOptions): Promise<Sy
         : `第${turn}句：${entityName(speakerIndex)}往前走了一步`
 
     await session.turn(input)
+    // 让出事件循环：500 轮同步 SQLite 操作会长时间占住 worker，
+    // 不让出的话 vitest 主进程的 RPC 调用会超时报 unhandled error
+    await new Promise<void>((resolve) => setImmediate(resolve))
 
     // 每 40 轮注入一次真实矛盾：同一实体同一语义键换值，正确消解（旧的设置 validUntil）
     if (turn % 40 === 0) {

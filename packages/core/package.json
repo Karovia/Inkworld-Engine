@@ -5,5 +5,12 @@
   "main": "./src/index.ts",
   "dependencies": {
     "js-tiktoken": "1.0.21"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
   }
 }

@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EchoProvider, InkWorld } from '../../packages/runtime/dist/index.js'
+import { EchoProvider, InkWorld, exportSnapshot, renderSnapshotMarkdown } from '../../packages/runtime/dist/index.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'inkworld-example-'))
 const session = await InkWorld.open({
@@ -66,6 +66,12 @@ console.log('时间线：', timeline.items.map((entry) => `${entry.atSeq} ${entr
 
 const turns = session.turns.range({ fromSeq: 1, toSeq: 10 })
 console.log('原文回看：共', turns.total, '句')
+
+// 全量快照导出（JSON，可提交进 git 做灾备）与人类可读版
+const snapshot = exportSnapshot(session.database, session.id)
+console.log('快照规模：实体', snapshot.entities.length, '事实', snapshot.facts.length)
+const markdown = renderSnapshotMarkdown(snapshot)
+console.log('Markdown 快照前两行：', markdown.split('\n').slice(0, 2))
 
 session.close()
 rmSync(dir, { recursive: true, force: true })

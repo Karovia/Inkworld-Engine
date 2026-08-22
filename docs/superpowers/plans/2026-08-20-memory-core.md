@@ -1388,6 +1388,45 @@ describe('scanTriggers', () => {
     expect(hits).toHaveLength(1)
   })
 
+  it('扫描窗口边界：恰好在窗内的第 scanDepth 轮要扫，恰好在窗外的一轮不扫', () => {
+    const cellar = makeFact({ keys: ['地窖'] })
+    const torch = makeFact({ keys: ['火把'] })
+    const turns = [
+      makeTurn({ seq: 7, content: '墙上有火把' }), // earliest-1 = 7，出窗
+      makeTurn({ seq: 8, content: '我们下到地窖' }), // 恰好 earliest = atSeq - scanDepth + 1，在内
+    ]
+
+    const hits = scanTriggers(visible({ facts: [cellar, torch], turns }), options)
+
+    expect(hits.map((hit) => hit.id)).toEqual([cellar.id])
+  })
+
+  it('恰好等于 atSeq 的当轮原文也在扫描范围内', () => {
+    const fact = makeFact({ keys: ['地窖'] })
+    const turns = [makeTurn({ seq: 10, content: '我们回到了地窖' })]
+
+    const hits = scanTriggers(visible({ facts: [fact], turns }), options)
+
+    expect(hits.map((hit) => hit.id)).toEqual([fact.id])
+  })
+
+  it('关系另一端实体被提及时也命中（to 端）', () => {
+    const aliria = makeEntity({ name: '艾莉亚' })
+    const player = makeEntity({ name: '旅人' })
+    const relation = makeRelation({
+      fromEntityId: aliria.id,
+      toEntityId: player.id,
+      keys: [],
+    })
+
+    const hits = scanTriggers(visible({ entities: [aliria, player], relations: [relation] }), {
+      ...options,
+      currentInput: '旅人往前一步',
+    })
+
+    expect(hits).toEqual([{ source: 'relation', id: relation.id, matchedKeys: ['旅人'] }])
+  })
+
   it('scanDepth 之外的轮次不扫（防止越玩越慢）', () => {
     const fact = makeFact({ keys: ['地窖'] })
     const turns = [makeTurn({ seq: 2, content: '我们下到地窖' }), makeTurn({ seq: 10, content: '好黑' })]

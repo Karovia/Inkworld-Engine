@@ -1,0 +1,56 @@
+import { DatabaseSync } from 'node:sqlite'
+import { InkWorldError } from '@inkworld/core'
+import { SCHEMA_VERSION, createSchema } from './schema.js'
+
+export { SCHEMA_VERSION }
+
+export interface OpenOptions {
+  path: string
+}
+
+/**
+ * 打开存档。校验完整性后建表。
+ *
+ * 损坏时拒绝打开而不尝试恢复：读出半个错乱的世界比打不开更糟。
+ * 见 PRD §9.4
+ */
+export function openDatabase(options: OpenOptions): DatabaseSync {
+  let db: DatabaseSync
+  try {
+    db = new DatabaseSync(options.path)
+  } catch (cause) {
+    throw new InkWorldError(
+      `存档打不开：${options.path}。文件可能已损坏或不是 SQLite 存档。原始错误：${String(cause)}`,
+      'SAVE_UNREADABLE',
+    )
+  }
+
+  let verdict: unknown
+  try {
+    verdict = db.prepare('PRAGMA integrity_check').get()
+  } catch (cause) {
+    db.close()
+    throw new InkWorldError(
+      `存档已损坏，拒绝打开：${options.path}。原始错误：${String(cause)}`,
+      'SAVE_CORRUPT',
+    )
+  }
+
+  const result = (verdict as { integrity_check?: string } | undefined)?.integrity_check
+  if (result !== 'ok') {
+    db.close()
+    throw new InkWorldError(
+      `存档已损坏，拒绝打开：${options.path}。integrity_check 返回 ${String(result)}。` +
+        `引擎不做「尽力恢复」——半个错乱的世界比打不开更糟。`,
+      'SAVE_CORRUPT',
+    )
+  }
+
+  db.exec('PRAGMA foreign_keys = ON')
+  createSchema(db)
+  return db
+}
+
+export function closeDatabase(db: DatabaseSync): void {
+  db.close()
+}

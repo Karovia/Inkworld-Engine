@@ -1969,6 +1969,18 @@ describe('renderMessages', () => {
     expect(messages.at(-1)?.content).toBe('我举起剑')
   })
 
+  it('atDepth 插入位不偏移：depth=1 在 system 块与玩家输入之间', () => {
+    const messages = renderMessages(
+      [
+        item({ content: '世界观', position: 'systemTop' }),
+        item({ content: '左臂还伤着', depth: 1 }),
+      ],
+      '我举起剑',
+    )
+
+    expect(messages.map((message) => message.content)).toEqual(['世界观', '左臂还伤着', '我举起剑'])
+  })
+
   it('believedByName 非空时渲染成归属标注', () => {
     const messages = renderMessages(
       [item({ content: '玩家是铁匠', believedByName: '守卫' })],
@@ -2144,6 +2156,20 @@ describe('assemble 的触发与近场', () => {
 
     const recent = plan.selected.filter((item) => item.bucket === 'recent')
     expect(recent).toHaveLength(2)
+  })
+
+  it('近场原文按 seq 倒序：最新一轮紧贴玩家输入', () => {
+    const state = makeState({
+      turns: [makeTurn({ seq: 9, content: '门开了' }), makeTurn({ seq: 10, content: '好黑' })],
+    })
+
+    const plan = assemble(state, '继续', options)
+
+    const recent = plan.selected.filter((item) => item.bucket === 'recent')
+    expect(recent.map((item) => item.content)).toEqual(['好黑', '门开了'])
+    const contents = plan.messages.map((message) => message.content)
+    expect(contents.at(-2)).toBe('好黑')
+    expect(contents.at(-3)).toBe('门开了')
   })
 
   it('摘要落在 summary 桶', () => {

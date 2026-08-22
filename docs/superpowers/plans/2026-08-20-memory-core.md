@@ -2870,6 +2870,30 @@ describe('applyExtraction 的引用校验（PRD §9.5）', () => {
     expect(quarantined.reason).toBe('quoteNotFound')
   })
 
+  it('空字符串引用视为校验失败（includes 对空串恒真，必须显式拒绝）', () => {
+    const state = makeState({ turns: [quotedTurn], entities: [makeEntity({ name: '艾莉亚' })] })
+
+    const changes = applyExtraction(
+      state,
+      extraction({
+        facts: [
+          {
+            entityName: '艾莉亚',
+            content: '随便',
+            keys: [],
+            believedByName: null,
+            sourceTurn: 81,
+            sourceQuote: '',
+            supersedesFactId: null,
+          },
+        ],
+      }),
+      82,
+    )
+
+    expect(changes.some((change) => change.op === 'quarantineFact')).toBe(true)
+  })
+
   it('sourceTurn 指向不存在的轮次同样视为校验失败', () => {
     const state = makeState({ turns: [quotedTurn], entities: [makeEntity({ name: '艾莉亚' })] })
 
@@ -2927,7 +2951,10 @@ describe('applyExtraction 的矛盾消解（PRD §5.3）', () => {
     const insert = changes.find((change) => change.op === 'insertFact')
     if (insert?.op !== 'insertFact') throw new Error('应产出 insertFact')
     expect(supersede.supersededByTempId).toBe(insert.tempId)
-    expect(changes.some((change) => change.op === 'deleteFact')).toBe(false)
+    // 「旧的不删除」由类型保证：StateChange 联合里没有 deleteFact 变体（TS2367 会拦住
+    // 任何此类比较）。这里钉死本批变更的完整 op 清单——将来若有人往联合里加删除路径，
+    // 这条立即红，比逐个断言「不存在某种 op」更强。
+    expect(changes.map((change) => change.op)).toEqual(['insertFact', 'supersedeFact'])
   })
 
   it('新事实的 validFrom 为当前句号，validUntil 为 null', () => {
@@ -3095,6 +3122,59 @@ describe('applyExtraction 的摘要与纯度', () => {
     )
 
     expect(changes.filter((change) => change.op === 'insertSummary')).toHaveLength(1)
+  })
+
+  it('关系的引用校验失败时静默丢弃，不产出 insertRelation', () => {
+    const state = makeState({
+      turns: [quotedTurn],
+      entities: [makeEntity({ name: '艾莉亚' }), makeEntity({ name: '玩家' })],
+    })
+
+    const changes = applyExtraction(
+      state,
+      extraction({
+        relations: [
+          {
+            fromEntityName: '艾莉亚',
+            toEntityName: '玩家',
+            kind: 'trusts',
+            content: '把你当唯一可信的人',
+            keys: [],
+            believedByName: null,
+            sourceTurn: 81,
+            sourceQuote: '并不存在的引用',
+            supersedesRelationId: null,
+          },
+        ],
+      }),
+      82,
+    )
+
+    expect(changes.some((change) => change.op === 'insertRelation')).toBe(false)
+  })
+
+  it('实体创建变更排在引用它的事实之前（存储层按序应用）', () => {
+    const state = makeState({ turns: [quotedTurn] })
+
+    const changes = applyExtraction(
+      state,
+      extraction({
+        facts: [
+          {
+            entityName: '守卫',
+            content: '守在城门',
+            keys: [],
+            believedByName: null,
+            sourceTurn: 81,
+            sourceQuote: '痛得皱起眉',
+            supersedesFactId: null,
+          },
+        ],
+      }),
+      82,
+    )
+
+    expect(changes.map((change) => change.op)).toEqual(['insertEntity', 'insertFact'])
   })
 
   it('相同输入产出完全相同的变更列表（tempId 必须确定性生成）', () => {

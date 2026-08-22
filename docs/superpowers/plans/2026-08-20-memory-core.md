@@ -1645,6 +1645,24 @@ describe('allocateBudget 的额度控制', () => {
     expect(result.dropped.map((item) => item.id)).toEqual([cut.id])
   })
 
+  it('恰好装满本桶额度的条目入选（边界为闭区间，桶内序不变）', () => {
+    const twoBuckets: BudgetConfig = {
+      total: 300,
+      shares: { recent: 0.5, memory: 0.5, summary: 0, lore: 0 },
+    }
+    const first = candidate({ tokenCount: 75, order: 1 })
+    const fill = candidate({ tokenCount: 75, order: 2 })
+    const recent = candidate({ tokenCount: 100, order: 3, bucket: 'recent' })
+
+    // 75 + 75 恰好装满 memory 的 150。若边界误写成开区间，fill 会先溢出、
+    // 再靠让渡补回 —— 条目虽然还在，但排到了 recent 之后，顺序立刻显形
+    const result = allocateBudget([first, fill, recent], twoBuckets)
+
+    expect(result.selected.map((item) => item.id)).toEqual([first.id, fill.id, recent.id])
+    expect(result.dropped).toEqual([])
+    expect(result.usage.memory).toEqual({ limit: 150, used: 150 })
+  })
+
   it('被砍条目记录桶名与原因，不静默丢弃', () => {
     const result = allocateBudget([candidate({ tokenCount: 9999 })], tight)
 
@@ -1708,6 +1726,17 @@ describe('allocateBudget 的额度让渡', () => {
     const used = result.selected.reduce((sum, item) => sum + item.tokenCount, 0)
     expect(used).toBeLessThanOrEqual(budget.total)
     expect(result.dropped.length).toBeGreaterThan(0)
+  })
+
+  it('让渡补到恰好等于剩余额度也收入（闭区间边界）', () => {
+    const items = Array.from({ length: 20 }, () => candidate({ tokenCount: 100 }))
+
+    const result = allocateBudget(items, budget)
+
+    // 桶内装下 2 条（200），剩余 800 恰好再补 8 条：第 10 条判定时 100 === 100
+    const used = result.selected.reduce((sum, item) => sum + item.tokenCount, 0)
+    expect(used).toBe(1000)
+    expect(result.dropped).toHaveLength(10)
   })
 
   it('让渡按 order 升序补，优先级高的先回来', () => {

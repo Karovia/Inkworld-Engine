@@ -4080,6 +4080,9 @@ git commit -m "feat(runtime): SQLite 建表与打开，损坏即拒不做恢复"
 - `updateFact` 必须**先读现值**再比较：值没变的字段不记录变更；**读不到现值则拒绝写入**（fail-safe，全局约束）
 - 单字段值超过 4096 字符时存 `摘要 + sha256 前 16 位`，防极端情况撑爆文件
 - `actor` 必须由调用方显式传入，没有默认值——默认值会让「谁改的」失去意义
+- **执行期裁决（T11）**：@types/node 22.20 的 `node:sqlite` 要求 `.run()` 参数为 `SQLInputValue`，
+  计划代码的 `toSql(...): unknown` 过不了 typecheck。裁决：`toSql` 返回类型改 `SQLInputValue`
+  （布尔/JSON 已在函数内转换，其余值断言为 SQLInputValue），`changes.ts` 的 values 数组同理。
 
 - [ ] **Step 1: 写变更记录的失败测试**
 
@@ -4872,6 +4875,38 @@ describe('loadSessionState', () => {
     expect(state.entities).toHaveLength(1)
     expect(state.facts).toEqual([])
     expect(state.turns).toEqual([])
+  })
+
+  it('装载的事实与 readFact 逐字段一致（映射不串位）', () => {
+    const entityId = insertEntity(context, {
+      name: '艾莉亚',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+    const factId = insertFact(context, {
+      entityId,
+      content: '左臂骨裂',
+      believedBy: null,
+      keys: ['手臂'],
+      always: true,
+      position: 'atDepth',
+      depth: 2,
+      order: 42,
+      enabled: true,
+      validFrom: 3,
+      validUntil: 9,
+      supersededBy: null,
+      sourceTurn: 2,
+      sourceQuote: '皱起眉',
+      confidence: 'low',
+    })
+
+    const state = loadSessionState(db, 1)
+
+    // readFact 已被往返测试钉死，用它作基准比对整份装载映射
+    expect(state.facts).toEqual([readFact(context, factId)])
   })
 })
 ```

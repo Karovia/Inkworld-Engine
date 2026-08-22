@@ -3653,6 +3653,11 @@ git commit -m "feat(core): 铁律字面硬拦，内核四函数齐备"
 
 **设计要点：**
 - 用 Node 内置 `node:sqlite`（`DatabaseSync`），**零原生编译依赖**。开发机已验证 v22.22.3 可用；更低版本未验证，`package.json` 的 `engines` 写 `">=22.22.0"`
+- **执行期裁决（T10）**：`node:sqlite` 在 Node 22 是实验性内置，不在 `module.builtinModules`
+  清单里，vitest 2.x 的 vite-node 无法将其外部化（把 `node:sqlite` 剥成裸包名 `sqlite` 去解析，
+  必失败）。裁决：根 `package.json` 的 vitest 从 `^2.1.0` 升到 `^3.1.0`（其 vite 6 用
+  `module.isBuiltin()` 判定，对 `node:sqlite` 为 true）。升级后全量测试通过、typecheck 干净。
+  若裁错的代价：回退 vitest 2 并改用 better-sqlite3（原生编译依赖，违背零原生依赖决策）。
 - `order` 是 SQL 保留字，DDL 里必须写成 `"order"`
 - 打开时跑 `PRAGMA integrity_check`，非 `ok` 则抛错拒绝打开。**不做「尽力恢复」**——读出半个错乱的世界比打不开更糟（PRD §9.4）
 - 布尔存 INTEGER 0/1，数组与对象存 JSON 文本

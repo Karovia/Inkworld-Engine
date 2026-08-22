@@ -3549,6 +3549,12 @@ describe('checkHardRules', () => {
     expect(checkHardRules('他掏出一把枪。', [misconfigured])).toEqual([])
   })
 
+  it('禁则词为空字符串时跳过（indexOf 对空串恒为 0，删守卫会条条误报）', () => {
+    const rule = makeLore({ hard: true, forbid: [''] })
+
+    expect(checkHardRules('他抽出长剑。', [rule])).toEqual([])
+  })
+
   it('空回复不报违规', () => {
     const rule = makeLore({ hard: true, forbid: ['枪'] })
 

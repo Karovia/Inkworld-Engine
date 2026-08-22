@@ -5597,6 +5597,22 @@ describe('queryFacts 的 validAt（验收 14）', () => {
     expect(queryFacts(db, 1, { validAt: 10 }).items).toEqual([])
   })
 
+  it('validAt 边界与内核一致：validUntil 恰好等于时点算已失效', () => {
+    addFact({ content: '恰好到点', validFrom: 5, validUntil: 20 })
+
+    // validUntil === validAt：开区间右端，已失效 —— 与 filterVisible 的不对称同源
+    expect(queryFacts(db, 1, { validAt: 20 }).items).toEqual([])
+  })
+
+  it('validAt 边界与内核一致：validFrom 恰好等于时点算已成立', () => {
+    addFact({ content: '恰好成立', validFrom: 20, validUntil: null })
+
+    // validFrom === validAt：已成立，要返回
+    expect(queryFacts(db, 1, { validAt: 20 }).items.map((fact) => fact.content)).toEqual([
+      '恰好成立',
+    ])
+  })
+
   it('includeSuperseded 为 true 时把失效条目一并返回，供看板画演变', () => {
     addFact({ content: '仍然成立' })
     addFact({ content: '已失效', validFrom: 5, validUntil: 20 })
@@ -5651,6 +5667,40 @@ describe('graphRelations', () => {
 
     expect(graph.edges).toHaveLength(1)
     expect(graph.edges[0]).toMatchObject({ from: aliria, to: player, kind: 'trusts' })
+    expect(graph.nodes.map((node) => node.id).sort()).toEqual([aliria, player].sort())
+  })
+
+  it('有关联实体与无关实体同场时，nodes 只含被引用到的', () => {
+    insertEntity(context, {
+      name: '无关的人',
+      kind: 'person',
+      aliases: [],
+      description: null,
+      pinned: false,
+    })
+    insertRelation(context, {
+      fromEntityId: aliria,
+      toEntityId: player,
+      kind: 'trusts',
+      content: '把你当唯一可信的人',
+      believedBy: null,
+      keys: [],
+      always: false,
+      position: 'atDepth',
+      depth: 2,
+      order: 100,
+      enabled: true,
+      validFrom: 10,
+      validUntil: null,
+      supersededBy: null,
+      sourceTurn: 9,
+      sourceQuote: '皱起眉',
+      confidence: 'high',
+    })
+
+    const graph = graphRelations(db, 1, {})
+
+    // 无关的人在场但不被任何 edge 引用，不许进 nodes
     expect(graph.nodes.map((node) => node.id).sort()).toEqual([aliria, player].sort())
   })
 

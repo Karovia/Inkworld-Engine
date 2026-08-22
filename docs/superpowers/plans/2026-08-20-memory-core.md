@@ -4953,6 +4953,7 @@ git commit -m "feat(runtime): 七表读写与字段级变更记录，更新前�
 - **`memory_written` 与 `warning` 在 `summary` 档也完整保留**——字段 diff 体积小、信息密度极高，是整个日志里最划算的一项
 - `summary` 档剥离的字段：`context_assembled.messages`、`model_called.prompt`。**其余决策数据（入选清单、被砍名单、各档用量）必须保留**——它们是排查「AI 怎么忘了」的第一现场
 - `pruneFullPayloads` 把早于 `currentSeq - fullRetentionTurns` 的 `full` 载荷降级为 `summary` 形态
+- **执行期裁决（T12）**：同 T11，`query` 的 values 数组须为 `SQLInputValue[]`（@types/node 22.20）
 - **写日志失败必须降级**：捕获异常、不外抛、不中断对局。降级本身也要尝试记一条 warning；连 warning 都写不进去时静默放弃（否则会无限递归）
 
 - [ ] **Step 1: 写失败测试**
@@ -5179,6 +5180,21 @@ describe('保留策略', () => {
     expect(payload.selected).toEqual([])
   })
 
+  it('恰好落在保留窗口边界上的轮次不动（闭边界）', () => {
+    const logger = makeLogger('full', 10)
+    // boundary = 100 - 10 = 90；第 90 轮恰好等于 boundary，按「早于才算过期」应保留
+    logger.record(90, 'context_assembled', {
+      selected: [],
+      dropped: [],
+      messages: [{ role: 'user', content: '走' }],
+    })
+
+    logger.pruneFullPayloads(100)
+
+    const payload = logger.listTurn(90)[0]?.payload as Record<string, unknown>
+    expect(payload.messages).toBeDefined()
+  })
+
   it('保留窗口内的 full 载荷不动', () => {
     const logger = makeLogger('full', 10)
     logger.record(95, 'context_assembled', {
@@ -5340,19 +5356,19 @@ export class Logger {
     const page = filter.page ?? 1
     const pageSize = filter.pageSize ?? 50
     const clauses = ['session_id = ?']
-    const values: unknown[] = [this.options.sessionId]
+    const values: SQLInputValue[] = [this.options.sessionId]
 
     if (filter.type !== undefined) {
       clauses.push('type = ?')
-      values.push(filter.type)
+      values.push(filter.type as SQLInputValue)
     }
     if (filter.turnSeq !== undefined) {
       clauses.push('turn_seq = ?')
-      values.push(filter.turnSeq)
+      values.push(filter.turnSeq as SQLInputValue)
     }
     if (filter.minDurationMs !== undefined) {
       clauses.push('duration_ms >= ?')
-      values.push(filter.minDurationMs)
+      values.push(filter.minDurationMs as SQLInputValue)
     }
 
     const where = clauses.join(' AND ')

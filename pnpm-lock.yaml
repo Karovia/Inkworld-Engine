@@ -29,6 +29,9 @@ importers:
       '@inkworld/core':
         specifier: workspace:*
         version: link:../core
+      parsecard:
+        specifier: 2.0.4
+        version: 2.0.4
 
 packages:
 
@@ -439,6 +442,10 @@ packages:
     resolution: {integrity: sha512-DTg4MJbGMWkfi6VZFdNt2/caMbQy4Ou+Op/hJQvGEWcnVfoA1QA+xzRKAzw9jD6+GVOOeYr/mIcuDSdug6F6+w==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
+
+  parsecard@2.0.4:
+    resolution: {integrity: sha512-igPgIzmrkVqMLieSUDbkA9AgdmVd6tC5JkfXg5vqciapIoiNfPJt+zL2BL1OQVoGMkG+L2BAFJG7ViqlurP+JQ==}
+    engines: {node: '>=18'}
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
@@ -862,6 +869,8 @@ snapshots:
   ms@2.1.3: {}
 
   nanoid@3.3.18: {}
+
+  parsecard@2.0.4: {}
 
   pathe@2.0.3: {}
 

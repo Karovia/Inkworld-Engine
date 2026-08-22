@@ -3,8 +3,11 @@
   "version": "0.0.0",
   "type": "module",
   "main": "./src/index.ts",
-  "engines": { "node": ">=22.22.0" },
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "dependencies": {
-    "@inkworld/core": "workspace:*"
+    "@inkworld/core": "workspace:*",
+    "parsecard": "2.0.4"
   }
 }

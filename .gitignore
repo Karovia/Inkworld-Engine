@@ -27,3 +27,6 @@ coverage/
 .DS_Store
 .idea/
 *.swp
+
+# 本地 git worktree（SDD 工作区）
+.claude/worktrees/

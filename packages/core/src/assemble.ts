@@ -1,7 +1,7 @@
 import { allocateBudget, type Candidate } from './budget.js'
 import { renderChatMessages, renderMessages } from './messages.js'
 import { countTokens } from './tokens.js'
-import { TriggerMatcher } from './trigger.js'
+import { scanText, TriggerMatcher } from './trigger.js'
 import { filterVisible, type VisibleState } from './visibility.js'
 import type {
   BudgetConfig,
@@ -157,12 +157,10 @@ export function assemble(
   options: AssembleOptions,
 ): ContextPlan {
   // 第 1 步
-  const visible = filterVisible(state, {
-    atSeq: options.atSeq,
-    mode: options.mode,
-    viewpointEntityId: options.viewpointEntityId,
-  })
+  return planVisible(filterVisible(state, options), input, options)
+}
 
+function planVisible(visible: VisibleState, input: string, options: AssembleOptions): ContextPlan {
   const candidates = collectCandidates(visible, input, options)
 
   // 第 6 步
@@ -179,4 +177,84 @@ export function assemble(
       ? renderChatMessages(selected, input, visible.turns)
       : renderMessages(selected, input),
   }
+}
+
+/**
+ * 同一时刻、同一视角下，输入仅影响命中词集合及最后一条 user 消息。
+ * 按 UTF-16 首单元建立倒排表，仍用 includes 做字面匹配，保留嵌套词和跨行词。
+ * 用整数下标形成无歧义的分组键。只在一次批量调用中存活。
+ */
+function makeSignature(visible: VisibleState) {
+  const words = new Set<string>()
+  for (const entity of visible.entities) {
+    words.add(entity.name)
+    for (const alias of entity.aliases) words.add(alias)
+  }
+  for (const entries of [visible.facts, visible.relations, visible.lore]) {
+    for (const entry of entries) {
+      if (!entry.always) for (const key of entry.keys) words.add(key)
+    }
+  }
+  words.delete('')
+  const keys = Array.from(words)
+  const index = new Map<string, number[]>()
+  keys.forEach((key, id) => {
+    const first = key[0]!
+    const ids = index.get(first)
+    if (ids) ids.push(id)
+    else index.set(first, [id])
+  })
+  return (text: string) => {
+    const seen = new Set<string>()
+    const hits: number[] = []
+    for (let i = 0; i < text.length; i++) {
+      const first = text[i]!
+      const ids = index.get(first)
+      if (!ids || seen.has(first)) continue
+      seen.add(first)
+      for (const id of ids) if (text.includes(keys[id]!)) hits.push(id)
+    }
+    return hits.sort((a, b) => a - b).join(',')
+  }
+}
+
+function copyForInput(plan: ContextPlan, input: string): ContextPlan {
+  // 每个调用者可以自由修改自己的计划。不要共享任何可变叶子。
+  const messages = plan.messages.map(message => ({ ...message }))
+  messages[messages.length - 1] = { role: 'user', content: input }
+  const { hardRules, recent, memory, summary, lore } = plan.usage
+  return {
+    ...plan,
+    selected: plan.selected.map(item => ({ ...item, matchedKeys: item.matchedKeys.slice() })),
+    dropped: plan.dropped.map(item => ({ ...item })),
+    usage: {
+      hardRules: { ...hardRules }, recent: { ...recent }, memory: { ...memory },
+      summary: { ...summary }, lore: { ...lore },
+    },
+    messages,
+  }
+}
+
+/** 比较同一剧情节点下的多个选项，顺序与输入一致，不复用任何生成结果。 */
+export function assembleMany(
+  state: SessionState,
+  inputs: readonly string[],
+  options: AssembleOptions,
+): ContextPlan[] {
+  if (!inputs.length) return []
+  const visible = filterVisible(state, options)
+  if (inputs.length < 8) return inputs.map(input => planVisible(visible, input, options))
+
+  const signature = makeSignature(visible)
+  const plans = new Map<string, ContextPlan>()
+  return inputs.map(input => {
+    const key = signature(scanText(visible, {
+      atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
+    }))
+    const existing = plans.get(key)
+    if (existing) return copyForInput(existing, input)
+    const plan = planVisible(visible, input, options)
+    plans.set(key, plan)
+    return plan
+  })
 }

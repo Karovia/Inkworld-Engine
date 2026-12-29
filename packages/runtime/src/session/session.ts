@@ -86,6 +86,12 @@ export class Session {
     return this.runner.preview(input, options)
   }
 
+  /** 按同一已提交快照与视角比较剧情选项，结果的顺序与输入一一对应。 */
+  previewMany(inputs: readonly string[], options: PreviewOptions = {}) {
+    this.assertOpen()
+    return this.runner.previewMany(inputs, options)
+  }
+
   /** 同一会话的并发请求依次执行；一轮失败不会阻塞后面的轮次。 */
   turn(input: string, options: TurnOptions = {}): Promise<TurnResult> {
     const request = { ...options }

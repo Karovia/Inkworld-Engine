@@ -199,3 +199,26 @@ it('时间线按两端实体、起止句过滤，同句多事件稳定分页', a
   expect(() => s.log.changes({ pageSize: -1 })).toThrow('pageSize')
   expect(() => s.log.query({ page: 1.5 })).toThrow('page')
 })
+
+it('批量预览在历史和当前视角复用同一快照，不写日志或调用模型', async () => {
+  const provider = new EchoProvider()
+  const s = await open({ provider })
+  const guard = s.entities.add({ name: '守卫', kind: 'person' })
+  await s.turn('有客人来了')
+  s.facts.add({ entityId: guard, content: '铁匠', believedBy: guard, keys: ['来客'] })
+  const complete = vi.spyOn(provider, 'complete')
+  const before = s.database.prepare('SELECT total_changes() AS n').get()
+  const inputs = ['问来客', '守卫', '离开', '来客', '来客是谁', '我走了', '来客来了', '守卫']
+  for (const options of [{}, { atSeq: 1 }, { viewpointEntityId: guard }]) {
+    expect(s.previewMany(inputs, options)).toEqual(inputs.map(input => s.preview(input, options)))
+    expect(s.previewMany(inputs.slice(0, 2), options)).toEqual(inputs.slice(0, 2).map(i => s.preview(i, options)))
+  }
+  expect(s.previewMany([])).toEqual([])
+  expect(() => s.previewMany(['正常', '坏\0输入'])).toThrow('input')
+  expect(() => s.previewMany([], { viewpointEntityId: 99 })).toThrow('视角')
+  expect(() => s.previewMany([], { atSeq: 5 })).toThrow('atSeq')
+  expect(s.database.prepare('SELECT total_changes() AS n').get()).toEqual(before)
+  expect(complete).not.toHaveBeenCalled()
+  s.close()
+  expect(() => s.previewMany([])).toThrow('关闭')
+})

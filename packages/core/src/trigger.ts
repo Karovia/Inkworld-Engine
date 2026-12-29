@@ -13,19 +13,23 @@ export interface TriggerHit {
   matchedKeys: string[]
 }
 
+export function scanText(visible: VisibleState, options: TriggerOptions): string {
+  const earliest = options.atSeq - options.scanDepth + 1
+  const recent: string[] = []
+  for (const turn of visible.turns) {
+    if (turn.seq >= earliest && turn.seq <= options.atSeq) recent.push(turn.content)
+  }
+  recent.push(options.currentInput)
+  return recent.join('\n')
+}
+
 /** 一次拼装共享一次文本扫描。未命中的条目不分配数组，不重复检查实体别名。 */
 export class TriggerMatcher {
   private readonly text: string
   private readonly mentions = new Map<number, string[]>()
 
   constructor(visible: VisibleState, options: TriggerOptions) {
-    const earliest = options.atSeq - options.scanDepth + 1
-    const recent: string[] = []
-    for (const turn of visible.turns) {
-      if (turn.seq >= earliest && turn.seq <= options.atSeq) recent.push(turn.content)
-    }
-    recent.push(options.currentInput)
-    this.text = recent.join('\n')
+    this.text = scanText(visible, options)
     for (const entity of visible.entities) {
       const matches = this.match([entity.name, ...entity.aliases])
       if (matches) this.mentions.set(entity.id, matches)

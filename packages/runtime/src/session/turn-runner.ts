@@ -3,6 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   InkWorldError,
   assemble,
+  assembleMany,
+  type AssembleOptions,
   checkHardRules,
   countTokens,
   planCompression,
@@ -84,6 +86,18 @@ export class TurnRunner {
   }
 
   preview(input: string, options: PreviewOptions = {}): ContextPlan {
+    const { prior, atSeq } = this.previewState(options)
+    return this.context(prior, input, atSeq, options)
+  }
+
+  previewMany(inputs: readonly string[], options: PreviewOptions): ContextPlan[] {
+    const { prior, atSeq } = this.previewState(options)
+    if (!Array.isArray(inputs)) throw new InkWorldError('inputs 必须是数组。', 'INVALID_INPUT')
+    for (const input of inputs) this.checkInput(input)
+    return assembleMany(prior, inputs, this.contextOptions(prior, atSeq, options))
+  }
+
+  private previewState(options: PreviewOptions) {
     const state = this.store.read()
     const atSeq = options.atSeq ?? state.currentSeq + 1
     if (!Number.isSafeInteger(atSeq) || atSeq < 0 || atSeq > state.currentSeq + 1) {
@@ -95,24 +109,32 @@ export class TurnRunner {
       turns: state.turns.filter(turn => turn.seq < atSeq),
       summaries: state.summaries.filter(summary => summary.coversToSeq < atSeq),
     }
-    return this.context(prior, input, atSeq, options)
+    return { prior, atSeq }
   }
 
   private context(state: SessionState, input: string, atSeq: number, options: PreviewOptions) {
+    this.checkInput(input)
+    return assemble(state, input, this.contextOptions(state, atSeq, options))
+  }
+
+  private checkInput(input: string) {
     if (typeof input !== 'string' || input.includes('\0')) {
       throw new InkWorldError('input 必须是无 NUL 字符的字符串。', 'INVALID_INPUT')
     }
+  }
+
+  private contextOptions(state: SessionState, atSeq: number, options: PreviewOptions): AssembleOptions {
     const viewpointEntityId = options.viewpointEntityId ?? null
     if (viewpointEntityId !== null && !state.entities.some(entity => entity.id === viewpointEntityId)) {
       throw new InkWorldError('找不到视角实体，请先用 entities.add 创建角色。', 'UNKNOWN_VIEWPOINT')
     }
-    return assemble(state, input, {
+    return {
       atSeq, viewpointEntityId,
       mode: viewpointEntityId === null ? this.settings.playMode : 'solo',
       historyMode: this.settings.historyMode,
       budget: this.settings.budget,
       scanDepth: this.settings.scanDepth,
-    })
+    }
   }
 
   async run(input: string, options: TurnOptions): Promise<TurnResult> {

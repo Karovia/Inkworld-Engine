@@ -1,4 +1,4 @@
-import { allocateBudget, type Candidate } from './budget.js'
+import { allocateBudget, type Candidate, type History } from './budget.js'
 import { renderChatMessages, renderMessages } from './messages.js'
 import { countTokens } from './tokens.js'
 import { scanText, TriggerMatcher } from './trigger.js'
@@ -112,42 +112,6 @@ function collectCandidates(
     })
   }
 
-  // 第 4 步 近场原文：越近的 order 越小，预算不足先砍最老的
-  const byRecency = [...visible.turns].sort((left, right) => right.seq - left.seq)
-  byRecency.forEach((turn, index) => {
-    candidates.push({
-      source: 'turn',
-      id: turn.id,
-      content: turn.speaker === null ? turn.content : `${turn.speaker}：${turn.content}`,
-      tokenCount: turn.tokenCount,
-      bucket: 'recent',
-      reason: 'recent',
-      matchedKeys: [],
-      position: 'atDepth',
-      depth: index + 1,
-      order: index,
-      believedByName: null,
-    })
-  })
-
-  // 第 5 步 摘要：从近往远，层级越高越划算
-  const bySpan = [...visible.summaries].sort((left, right) => right.coversToSeq - left.coversToSeq)
-  bySpan.forEach((summary, index) => {
-    candidates.push({
-      source: 'summary',
-      id: summary.id,
-      content: summary.content,
-      tokenCount: summary.tokenCount,
-      bucket: 'summary',
-      reason: 'summary',
-      matchedKeys: [],
-      position: 'beforeSummary',
-      depth: null,
-      order: index,
-      believedByName: null,
-    })
-  })
-
   return candidates
 }
 
@@ -160,11 +124,19 @@ export function assemble(
   return planVisible(filterVisible(state, options), input, options)
 }
 
-function planVisible(visible: VisibleState, input: string, options: AssembleOptions): ContextPlan {
+function orderHistory(visible: VisibleState): History {
+  return {
+    turns: [...visible.turns].sort((a, b) => b.seq - a.seq),
+    summaries: [...visible.summaries].sort((a, b) => b.coversToSeq - a.coversToSeq),
+  }
+}
+
+function planVisible(
+  visible: VisibleState, input: string, options: AssembleOptions, history = orderHistory(visible),
+): ContextPlan {
   const candidates = collectCandidates(visible, input, options)
 
-  // 第 6 步
-  const { selected, dropped, usage } = allocateBudget(candidates, options.budget)
+  const { selected, dropped, usage } = allocateBudget(candidates, options.budget, history)
 
   return {
     atSeq: options.atSeq,
@@ -261,7 +233,8 @@ export function assembleMany(
 ): ContextPlan[] {
   if (!inputs.length) return []
   const visible = filterVisible(state, options)
-  if (inputs.length < 8) return inputs.map(input => planVisible(visible, input, options))
+  const history = orderHistory(visible)
+  if (inputs.length < 8) return inputs.map(input => planVisible(visible, input, options, history))
 
   const signature = makeSignature(visible)
   const prefix = scanText(visible, { atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: '' })
@@ -270,7 +243,7 @@ export function assembleMany(
     const key = signature(prefix + input)
     const existing = plans.get(key)
     if (existing) return copyForInput(existing, input)
-    const plan = planVisible(visible, input, options)
+    const plan = planVisible(visible, input, options, history)
     plans.set(key, plan)
     return plan
   })

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { allocateBudget, type Candidate } from '../src/budget.js'
 import type { BudgetConfig } from '../src/types/index.js'
-import { resetIds } from './fixtures.js'
+import { makeSummary, makeTurn, resetIds } from './fixtures.js'
 
 beforeEach(resetIds)
 
@@ -184,4 +184,50 @@ it('常驻条目超出分桶时，其他桶内的可选项不能再突破总额'
   const plan = allocateBudget([mandatory, turn], budget)
   expect(plan.selected).toEqual([mandatory])
   expect(plan.dropped[0]?.id).toBe(turn.id)
+})
+
+describe('按需构造原文与摘要', () => {
+  it('交错同序候选、零成本条目和借用额度时，与完整构造逐项一致', () => {
+    const turns = [5, 13, 2, 0, 7].map((tokenCount, i) => makeTurn({
+      seq: 10 - i, speaker: i % 2 === 0 ? '守卫' : null, tokenCount,
+    }))
+    const summaries = [4, 6, 0, 1].map((tokenCount, i) => makeSummary({ coversToSeq: 10 - i, tokenCount }))
+    const optional = [
+      candidate({ order: 0, tokenCount: 2 }),
+      candidate({ order: -1, reason: 'always', tokenCount: 1 }),
+      candidate({ order: 0.5, tokenCount: 3 }),
+      candidate({ order: 1, tokenCount: 2 }),
+      candidate({ order: 99, tokenCount: 1 }),
+    ]
+    const explicit = [
+      ...optional,
+      ...turns.map((t, i) => candidate({
+        id: t.id, source: 'turn', reason: 'recent', bucket: 'recent',
+        content: t.speaker === null ? t.content : t.speaker + '：' + t.content, tokenCount: t.tokenCount,
+        position: 'atDepth', depth: i + 1, order: i, matchedKeys: [], believedByName: null,
+      })),
+      ...summaries.map((s, i) => candidate({
+        id: s.id, source: 'summary', reason: 'summary', bucket: 'summary',
+        content: s.content, tokenCount: s.tokenCount, position: 'beforeSummary',
+        depth: null, order: i, matchedKeys: [], believedByName: null,
+      })),
+    ]
+    for (const shares of [budget.shares, { recent: 0, memory: 0, lore: 0, summary: 0 }]) {
+      for (let total = 1; total <= 55; total++) {
+        const options = { total, shares }
+        expect(allocateBudget(optional, options, { turns, summaries })).toEqual(allocateBudget(explicit, options))
+      }
+    }
+  })
+
+  it('落选历史不读取正文，仍报告来源、标识、成本和顺序', () => {
+    const turn = { ...makeTurn({ tokenCount: 10 }), get content(): string { throw new Error('读取了原文') } }
+    const summary = { ...makeSummary({ tokenCount: 8 }), get content(): string { throw new Error('读取了摘要') } }
+    const plan = allocateBudget([], { ...budget, total: 1 }, { turns: [turn], summaries: [summary] })
+    expect(plan.selected).toEqual([])
+    expect(plan.dropped).toEqual([
+      { source: 'turn', id: turn.id, tokenCount: 10, bucket: 'recent', reason: 'budgetExceeded' },
+      { source: 'summary', id: summary.id, tokenCount: 8, bucket: 'summary', reason: 'budgetExceeded' },
+    ])
+  })
 })

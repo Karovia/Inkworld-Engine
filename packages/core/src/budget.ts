@@ -1,12 +1,5 @@
-import {
-  type BucketUsage,
-  type BudgetBucket,
-  type BudgetConfig,
-  type DroppedItem,
-  type PlannedItem,
-} from './types/index.js'
+import type { BudgetBucket, BucketUsage, BudgetConfig, DroppedItem, PlannedItem, Summary, Turn } from './types/index.js'
 
-/** 尚未定夺的候选，形状与入选项一致 */
 export type Candidate = PlannedItem
 
 export interface AllocationResult {
@@ -15,23 +8,33 @@ export interface AllocationResult {
   usage: Record<BudgetBucket, BucketUsage>
 }
 
-function isMandatory(candidate: Candidate): boolean {
-  return candidate.bucket === 'hardRules' || candidate.reason === 'always'
+/** 近场和摘要按时间从新到旧排列，相同终点的摘要保留输入顺序。 */
+export interface History {
+  turns: readonly Turn[]
+  summaries: readonly Summary[]
 }
 
-function toDropped(candidate: Candidate): DroppedItem {
+function fromTurn(turn: Turn, order: number): PlannedItem {
   return {
-    source: candidate.source,
-    id: candidate.id,
-    tokenCount: candidate.tokenCount,
-    bucket: candidate.bucket,
-    reason: 'budgetExceeded',
+    source: 'turn', id: turn.id,
+    content: turn.speaker === null ? turn.content : `${turn.speaker}：${turn.content}`,
+    tokenCount: turn.tokenCount, bucket: 'recent', reason: 'recent', matchedKeys: [],
+    position: 'atDepth', depth: order + 1, order, believedByName: null,
+  }
+}
+
+function fromSummary(summary: Summary, order: number): PlannedItem {
+  return {
+    source: 'summary', id: summary.id, content: summary.content, tokenCount: summary.tokenCount,
+    bucket: 'summary', reason: 'summary', matchedKeys: [], position: 'beforeSummary',
+    depth: null, order, believedByName: null,
   }
 }
 
 export function allocateBudget(
   candidates: Candidate[],
   budget: BudgetConfig,
+  history?: History,
 ): AllocationResult {
   const { total, shares } = budget
   const usage = {
@@ -43,13 +46,13 @@ export function allocateBudget(
   }
 
   const selected: PlannedItem[] = []
-  const overflow: Candidate[] = []
+  const dropped: DroppedItem[] = []
   const optional: Candidate[] = []
   let leftover = budget.total
 
-  // 第一遍：必选池无条件入选，铁律在分账外。常驻超出分桶时也要扣减总余额。
+  // 铁律在分账外，常驻项即使超过分桶也扣减总余额。
   for (const candidate of candidates) {
-    if (!isMandatory(candidate)) {
+    if (candidate.bucket !== 'hardRules' && candidate.reason !== 'always') {
       optional.push(candidate)
       continue
     }
@@ -58,31 +61,56 @@ export function allocateBudget(
     if (candidate.bucket !== 'hardRules') leftover -= candidate.tokenCount
   }
 
-  // 第二遍：其余条目在本桶额度内按 order 升序入选
-  optional.sort((left, right) => left.order - right.order)
-
-  for (const candidate of optional) {
-    const bucket = usage[candidate.bucket]
-    if (candidate.tokenCount <= leftover && bucket.used + candidate.tokenCount <= bucket.limit) {
-      selected.push(candidate)
-      bucket.used += candidate.tokenCount
-      leftover -= candidate.tokenCount
-    } else {
-      overflow.push(candidate)
-    }
+  const turns = history?.turns ?? []
+  const summaries = history?.summaries ?? []
+  // 暂缓的历史只存下标，按 [原文..., 摘要...] 连续编号，避免为超出预算的
+  // 数千条原文拼接说话人、分配命中数组或构造完整 PlannedItem。
+  const overflow: (Candidate | number)[] = []
+  function spend(bucket: BucketUsage, tokens: number, share: boolean): boolean {
+    if (!(tokens <= leftover && (share || bucket.used + tokens <= bucket.limit))) return false
+    bucket.used += tokens
+    leftover -= tokens
+    return true
+  }
+  function consider(candidate: Candidate) {
+    if (spend(usage[candidate.bucket], candidate.tokenCount, false)) selected.push(candidate)
+    else overflow.push(candidate)
   }
 
-  // 第三遍：把没用满的额度让渡给被丢弃的条目，按 order 升序补。
-  // 上限是全局剩余，所以不会无限侵占他人份额。
-  const dropped: DroppedItem[] = []
+  // 对三条有序序列做稳定归并。同一 order 依次为普通候选、原文、摘要。
+  optional.sort((left, right) => left.order - right.order)
+  let next = 0
+  const size = Math.max(turns.length, summaries.length)
+  for (let i = 0; i < size; i++) {
+    while (next < optional.length && optional[next]!.order <= i) consider(optional[next++]!)
+    if (i < turns.length) {
+      const turn = turns[i]!
+      if (spend(usage.recent, turn.tokenCount, false)) selected.push(fromTurn(turn, i))
+      else overflow.push(i)
+    }
+    if (i < summaries.length) {
+      const summary = summaries[i]!
+      if (spend(usage.summary, summary.tokenCount, false)) selected.push(fromSummary(summary, i))
+      else overflow.push(turns.length + i)
+    }
+  }
+  while (next < optional.length) consider(optional[next++]!)
 
-  for (const candidate of overflow) {
-    if (candidate.tokenCount <= leftover) {
-      selected.push(candidate)
-      usage[candidate.bucket].used += candidate.tokenCount
-      leftover -= candidate.tokenCount
+  // 各桶剩余额度统一让渡。保持完整淘汰顺序，包括预算用完后的零 token 条目。
+  for (const entry of overflow) {
+    if (typeof entry !== 'number') {
+      const { source, id, tokenCount, bucket } = entry
+      if (spend(usage[bucket], tokenCount, true)) selected.push(entry)
+      else dropped.push({ source, id, tokenCount, bucket, reason: 'budgetExceeded' })
+    } else if (entry < turns.length) {
+      const turn = turns[entry]!
+      if (spend(usage.recent, turn.tokenCount, true)) selected.push(fromTurn(turn, entry))
+      else dropped.push({ source: 'turn', id: turn.id, tokenCount: turn.tokenCount, bucket: 'recent', reason: 'budgetExceeded' })
     } else {
-      dropped.push(toDropped(candidate))
+      const order = entry - turns.length
+      const summary = summaries[order]!
+      if (spend(usage.summary, summary.tokenCount, true)) selected.push(fromSummary(summary, order))
+      else dropped.push({ source: 'summary', id: summary.id, tokenCount: summary.tokenCount, bucket: 'summary', reason: 'budgetExceeded' })
     }
   }
 

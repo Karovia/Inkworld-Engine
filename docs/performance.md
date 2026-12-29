@@ -2,7 +2,9 @@
 
 [中文介绍](../README.md) · [English overview](../README.en.md) · [Raw measurements](benchmarks/)
 
-In [five alternating pairs](benchmarks/paired-final.json) of deterministic 500-turn offline sessions, the median fell from **101.342 s to 0.892 s (113.6×)** on a single Apple M1. It includes the full engine loop and SQLite writes. Online inference was tested separately. The free online service reported **zero cached input tokens across 15 prefix tests**. Three validated branch replays avoided three generation calls. These tests do not establish a speedup for generating new text.
+[SDK 0.3.0](benchmarks/paired-0.3.0.json) completed the 500-turn workload in **1.743 s**, down from **184.422 s (105.8×)** on an Apple M1. The five individual ratios ranged from 53.1× to 122.3×. The workload includes the engine loop and SQLite writes. A [separate online check](benchmarks/coalesce-online.json) used one model call across eight identical branches. The free service reported zero cached input tokens across 15 prefix tests. Fresh model latency still depends on the service.
+
+The introductory film shows [an earlier set of five alternating pairs](benchmarks/paired-final.json) at **101.342 s → 0.892 s (113.6×)**. The two builds, timing details and full retests follow below.
 
 ## 500 轮完整会话
 
@@ -25,6 +27,42 @@ In [five alternating pairs](benchmarks/paired-final.json) of deterministic 500-t
 - 计时从创建临时存档之前开始，包括建表、原文提交、日志维护和关闭数据库时的 WAL 检查点。首次分词初始化单独列在 JSON 的 `initMs` 中。计时结束后才做哈希、完整性与质量检查。
 - 核对 500 份真实返回的 `plan.messages`、最终世界状态、关键事件的解码载荷和按字段排序的审计记录。新旧版本的三个 SHA-256 摘要相等。所有进程通过 SQLite 完整性、外键检查和四项质量门槛，未解决冲突、溯源断裂、误删必选项均为 0，黄金召回率 100%。发布候选额外校验了命中的别名以及真实丢弃集合。匹配仅覆盖此固定工作负载。
 - 优化包括增量会话快照、事务内原文和审计写入、部分索引定位待裁剪日志、无损压缩大型丢弃列表、共享别名扫描和精确的 cl100k_base 计数。保留 `synchronous=FULL`。时钟和空闲资源会影响结果，后台负载未做系统级隔离。
+
+### SDK 0.3.0 · fe6bd52
+
+[本次五组交替测试](benchmarks/paired-0.3.0.json)对比原版与 `fe6bd52`。每个进程在文件数据库上执行 500 轮，保留完整日志，关闭回复重放。五组中位耗时从 **184.422 秒降至 1.743 秒，约 105.8 倍**。每轮提示词、最终状态、关键事件和 14,080 条字段审计的校验摘要与前两次交替测量一致。负载和磁盘同步耗时会波动，各次结果应成组解读。
+
+| 组 / Pair | 9c40a6a | fe6bd52 | 倍率 / Ratio |
+| ---: | ---: | ---: | ---: |
+| 1 | 184.422 s | 3.471 s | 53.1× |
+| 2 | 203.232 s | 3.589 s | 56.6× |
+| 3 | 182.751 s | 1.495 s | 122.3× |
+| 4 | 166.466 s | 1.448 s | 115.0× |
+| 5 | 202.224 s | 1.743 s | 116.0× |
+| **中位数 / Median** | **184.422 s** | **1.743 s** | **105.8×** |
+
+末行使用两列未舍入的中位数相除。各进程单轮 p95 再取中位数，从 845.72 ms 降至 6.31 ms。原文仍先独立提交。没有宿主触发器时，抽取和日志通常共享第二次提交，避免为同一轮重复同步磁盘。日志引发事务回滚时，只有在存档边界和外部版本都匹配的情况下，才在新事务里恢复一次已验证的抽取结果，不重发模型请求。
+
+[新版两次 2,000 轮测试](benchmarks/long-session-0.3.0.json)用时 12.842 秒和 14.029 秒，均与 [0.2.0 的长会话](benchmarks/long-session-2000.json)校验摘要一致。每次保留 4,000 行对话和 56,726 条字段审计，四项质量检查通过。
+
+The [SDK 0.3.0 comparison](benchmarks/paired-0.3.0.json) measured **184.422 s → 1.743 s (105.8×)** for a complete offline 500-turn session. The last row divides unrounded column medians. Each process used a fresh database and the same deterministic provider, with reply replay disabled. All three digests matched, including the audit trail. SQLite still used `synchronous=FULL`. Machine load affects the ratio. This workload excludes network calls and remote inference.
+
+### 历史组装与升级 / History and upgrades
+
+大部分历史记录在预算外。新版按时间合并候选序列，只为进入上下文的原文和摘要创建完整记录，聊天角色表也只索引入选项。公开的 `dropped` 仍按原顺序记录每个落选条目。下表将 SDK 0.3.0 与 0.2.0 的 `6fdf5bd` 做[纯内核对比](benchmarks/history-0.3.0.json)。
+
+| 原文消息 / Messages | 摘要 / Summaries | 事实 / Facts | legacy | chat | prefix |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 500 | 400 | 1.45× | 1.73× | 2.12× |
+| 4,000 | 2,000 | 1,600 | 1.90× | 2.76× | 2.40× |
+
+逐项核对 2,160 份含乱序、视角、历史时间点和不同预算的计划，以及实际计时的 1,350 份计划。所有字段一致。每种组合使用五对交替进程。每个进程预热 60 次，随后计时五组并报告中位数。每组分别调用 `assemble` 360 次或 90 次。表中的加速倍数取两版各五个进程的中位数相除。固定合成 token 数，排除 SQLite 和模型耗时。
+
+The three history modes produced identical plans across versions, including all dropped entries and their order. We checked 2,160 randomized plans plus all 1,350 timed inputs. The table reports ratios of median planning time for each mode relative to 0.2.0. It does not compare the modes to one another.
+
+[原版 v1 存档](benchmarks/upgrade-v1.json)与 [0.2.0 v2 存档](benchmarks/upgrade-v2.json)均由对应版本实际生成。先关闭并复制 24 轮存档，再用新版打开副本，对比完整状态、原有日志列和所有字段审计。另存一条分支，在主线继续一轮，重开后确认分支仍有 48 行对话，主线有 50 行。两份初始存档均保持原样。原始日志含时间戳，只有同一次运行的升级前后摘要适合直接比较。
+
+The upgrade checks open independent copies of saves written by the actual earlier runtimes. State, original log columns and field changes survived reopening. Each fork retained its original dialogue after a new turn on the main path. Logs include timestamps, so compare checksums within one run.
 
 ### 发布包与长存档复测
 
@@ -155,6 +193,13 @@ node scripts/benchmark-preview.mjs
 node scripts/benchmark-preview.mjs --batch
 node scripts/benchmark-compression.mjs
 node scripts/benchmark-paired.mjs --baseline ../inkworld-reference --pairs 5
+node scripts/verify-upgrade.mjs --baseline ../inkworld-reference
+
+git worktree add --detach ../inkworld-020 6fdf5bddb91cf49552f81660d65f6499584937b6
+pnpm --dir ../inkworld-020 install --frozen-lockfile
+pnpm --dir ../inkworld-020 build
+node scripts/verify-upgrade.mjs --baseline ../inkworld-020
+node scripts/benchmark-history.mjs --baseline ../inkworld-020 --pairs 5
 ```
 
 For a three-way comparison with the earlier batch implementation, use a second reference checkout.
@@ -166,7 +211,7 @@ pnpm --dir ../inkworld-pre-batch build
 node scripts/benchmark-preview.mjs --batch --reference ../inkworld-pre-batch
 ```
 
-Online scripts default to a dry run. The optional `--live` flag sends the public fictional fixture only. Requests run sequentially, at least 47 seconds apart. The service may change its free tier, rate limits or routed model. Check its model list before running. A missing provider measurement is reported as `null`. Only compare token counts from the same model and service.
+Online scripts default to a dry run. The optional `--live` flag sends the public fictional fixture only. Run live scripts separately. Allow at least 47 seconds between runs. Each script checks that the model is listed for anonymous use. Multiple generation requests within a trial are spaced at least 47 seconds apart. The service may change its free tier, rate limits or routed model. Check its model list before running. A missing provider measurement is reported as `null`. Only compare token counts from the same model and service.
 
 ```sh
 node scripts/benchmark-online.mjs

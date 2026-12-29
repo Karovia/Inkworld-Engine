@@ -5,11 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { ChatCompletionsProvider, InkWorld } from '@inkworld/runtime'
+import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' }, routed: { type: 'boolean' } } })
 const live = values.live ?? false
-const endpoint = 'https://text.pollinations.ai/openai'
-const model = 'openai-fast'
+if (live) await verifyAnonymousModel()
 const edition = live ? randomUUID().slice(0, 8) : 'dry-run'
 
 // A fixed setting shared by every turn. The active guard changes at each gate.
@@ -64,13 +64,16 @@ for (const historyMode of modes) {
         servedBy = raw.model
         tier = raw.user_tier
       } else {
-        retryAfter = Number(response.headers.get('retry-after') ?? 0)
+        const header = response.headers.get('retry-after')
+        const seconds = Number(header)
+        const until = header ? Date.parse(header) : NaN
+        retryAfter = Number.isFinite(seconds) ? seconds : Number.isFinite(until) ? (until - Date.now()) / 1000 : 0
       }
       return response
     },
   })
   const session = await InkWorld.open({
-    provider, path: ':memory:', scanDepth: 1, historyMode, timeoutMs: 60000, maxRegenerations: 0,
+    provider, path: ':memory:', scanDepth: 1, historyMode, timeoutMs: 60000, maxRegenerations: 0, maxAttempts: 1,
   })
   try {
     session.lore.add({
@@ -104,7 +107,7 @@ for (const historyMode of modes) {
             result = await session.turn(input)
             break
           } catch (err) {
-            if (!err.retryable || attempt >= 3) throw err
+            if (!err.retryable || attempt >= 3 || retryAfter > 300) throw err
             console.error('Temporary request failure', err.status ?? err.code)
           } finally {
             lastEnd = Date.now()

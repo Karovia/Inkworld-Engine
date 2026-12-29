@@ -17,6 +17,8 @@ npm start
 
 [中文指南](../skill/references/zh-CN.md) · [13 个示例](../skill/examples/)
 
+如需额外验证，运行 `npm run check:branches` 做离线流程检查。要用免费在线模型实测，执行 `npm run check:branches -- --live`。脚本先确认 Pollinations 仍把 `openai-fast` 列为匿名可用，再发送一个虚构的灯色问题。它在临时目录准备八份相同分支和一份后续重放存档，无需密钥，也不读取你的故事。成功时 `attempts` 为 1，`concurrent.stats.hits` 为 7。模型答错或服务不可用时检查会失败，脚本不会切换到其他模型。
+
 ## Quick start
 
 Use Node.js 22.22 or later. Run `npm install` followed by `npm start` in this folder. Installation downloads third-party dependencies. The demo makes no model requests. Look for `InkWorld OK`. Node may print an experimental SQLite warning.
@@ -26,6 +28,8 @@ To use an existing app, copy both tgz files to the app root. Run `npm install ./
 > Use $inkworld-engine to add persistent story memory to this game. Verify a guard’s beliefs stay distinct from world facts offline, then connect the project’s model.
 
 [Integration skill](../skill/SKILL.md) · [Source](https://github.com/Karovia/Inkworld-Engine)
+
+Optionally, run `npm run check:branches` for a dry run or `npm run check:branches -- --live` for a free online check. The script confirms that Pollinations still lists `openai-fast` as anonymous, then submits one fictional question about a lantern. It uses independent temporary saves, reads no game data and needs no keys. Look for `attempts` equal to 1 and `concurrent.stats.hits` equal to 7 for eight simultaneous branches. A wrong answer or unavailable service fails the check.
 
 ## 许可 / License
 

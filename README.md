@@ -1,6 +1,8 @@
 # InkWorld Engine
 
-[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md)
+[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md) · [架构指南](docs/architecture.md)
+
+[发布页](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh) · [3 分钟介绍](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#film) · [SDK 0.3.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#start)
 
 **给互动小说、角色扮演游戏和多角色对话用的 TypeScript 记忆框架。** 宿主负责界面和模型选择，InkWorld 记录故事、挑选当前需要的上下文，并解释每一条记忆为什么入选。
 
@@ -95,7 +97,9 @@ console.log(result.timings.compressionMs)
 
 ## 性能与边界
 
-Apple M1、Node 22.22.3、两个版本交替运行五组。500 轮确定性离线会话中位耗时从 **101.342 秒降到 0.892 秒**，约 **113.6 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。负载变化后，[发布版五组复测](docs/benchmarks/paired-release.json)得到 **96.5 倍**，结果校验摘要不变。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
+[SDK 0.3.0 与原版的最近五组对照](docs/benchmarks/paired-0.3.0.json)用同一套 500 轮脚本测得 **184.422 秒 → 1.743 秒，105.8 倍**。两版都保留完整日志和每轮生成，未启用回复重放。不同负载下的结果见下文。长会话另行对照 0.2.0，3,510 份上下文计划逐项相同。[架构与存档升级](docs/architecture.md)。
+
+介绍短片引用了早先的测量。Apple M1、Node 22.22.3，两个版本交替运行五组，500 轮确定性离线会话中位耗时从 **101.342 秒降到 0.892 秒**，约 **113.6 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。负载变化后，[发布版五组复测](docs/benchmarks/paired-release.json)得到 **96.5 倍**，结果校验摘要不变。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
 
 `result.timings` 拆分上下文、模型、提交、压缩和日志耗时。`usage` 覆盖生成阶段，含违规重试的成功响应，摘要调用另计。分词采用 cl100k_base，其他模型的实际计费可能不同。
 

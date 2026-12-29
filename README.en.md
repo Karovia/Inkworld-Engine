@@ -1,6 +1,8 @@
 # InkWorld Engine
 
-[中文](README.md) · [Integration skill](skill/SKILL.md) · [Examples](skill/examples/) · [Benchmarks](docs/performance.md)
+[中文](README.md) · [Integration skill](skill/SKILL.md) · [Examples](skill/examples/) · [Benchmarks](docs/performance.md) · [Architecture](docs/architecture.md#english)
+
+[Website](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en) · [3-minute film](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#film) · [SDK 0.3.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#start)
 
 **A TypeScript memory framework for interactive fiction, role-playing games and ensemble dialogue.** Bring your own interface and model. InkWorld preserves the story, chooses what goes into a prompt and shows why each memory made the cut.
 
@@ -95,7 +97,9 @@ For identical branches started together, opt in with `new ReplayCache(provider, 
 
 ## Performance
 
-On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A [second set of five pairs](docs/benchmarks/paired-release.json) under different load measured **96.5×** with the same checksums. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+The latest [five-pair test of SDK 0.3.0 against the original](docs/benchmarks/paired-0.3.0.json) measured **184.422 s → 1.743 s (105.8×)** over 500 offline turns. Both builds used full logging and generated every reply, with replay disabled. Machine load affects results. A separate comparison with 0.2.0 matched all 3,510 context plans. See [architecture and save handling](docs/architecture.md#english).
+
+The film covers an earlier test on an Apple M1 running Node 22.22.3, with five alternating pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A [second set of five pairs](docs/benchmarks/paired-release.json) under different load measured **96.5×** with the same checksums. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 

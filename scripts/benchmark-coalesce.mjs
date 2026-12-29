@@ -7,18 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ChatCompletionsProvider, InkWorld, ReplayCache } from '@inkworld/runtime'
+import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' } } })
 const live = values.live === true
-const model = 'openai-fast'
-const endpoint = 'https://text.pollinations.ai/openai'
-if (live) {
-  const catalog = await fetch('https://text.pollinations.ai/models', {
-    redirect: 'error', signal: AbortSignal.timeout(15_000),
-  })
-  assert.ok(catalog.ok && (await catalog.json()).some(m => m.name === model && m.tier === 'anonymous'),
-    'No anonymous model available. No prompt sent.')
-}
+if (live) await verifyAnonymousModel()
 const edition = live ? randomUUID().slice(0, 8) : 'dry-run'
 const size = 8
 const prompt = '记录中灯的颜色是什么？只写颜色的两个汉字，不加标点。'

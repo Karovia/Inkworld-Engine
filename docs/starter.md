@@ -15,7 +15,7 @@ npm start
 
 > 请用 $inkworld-engine 为当前游戏接入持久化记忆。先用示例验证守卫的认知与世界事实能分开召回，再接入项目已有模型。
 
-[中文指南](inkworld-engine/references/zh-CN.md) · [11 个示例](inkworld-engine/examples/)
+[中文指南](../skill/references/zh-CN.md) · [12 个示例](../skill/examples/)
 
 ## Quick start
 
@@ -25,4 +25,4 @@ To use an existing app, copy both tgz files to the app root. Run `npm install ./
 
 > Use $inkworld-engine to add persistent story memory to this game. Verify a guard’s beliefs stay distinct from world facts offline, then connect the project’s model.
 
-[Integration skill](inkworld-engine/SKILL.md) · [Source](https://github.com/Karovia/Inkworld-Engine)
+[Integration skill](../skill/SKILL.md) · [Source](https://github.com/Karovia/Inkworld-Engine)

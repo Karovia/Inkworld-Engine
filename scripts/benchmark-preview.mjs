@@ -2,9 +2,24 @@
 // We count provider calls independently to detect accidental replay of completions.
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
-import { EchoProvider, InkWorld } from '@inkworld/runtime'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 
-async function scenario(capacity) {
+const { values: { batch, reference } } = parseArgs({ options: {
+  batch: { type: 'boolean' }, reference: { type: 'string' },
+} })
+const current = await import('@inkworld/runtime')
+const previous = reference
+  ? await import(pathToFileURL(resolve(reference, 'packages/runtime/dist/index.js')).href)
+  : null
+const selections = batch
+  ? [[0, 1, 2, 3], [3, 0, 1, 2], [1, 4, 2, 0], [0, 4, 3, 2]]
+  : [[0], [1], [2], [0], [1], [0]]
+
+async function scenario(name) {
+  const { EchoProvider, InkWorld } = name === 'previous' ? previous : current
+  const capacity = name === 'disabled' ? 0 : 8
   let calls = 0
   const provider = new EchoProvider()
   const complete = provider.complete.bind(provider)
@@ -26,13 +41,14 @@ async function scenario(capacity) {
       })
     }
     for (let step = 0; step < 60; step++) {
-      const choices = [0, 1, 2].map(i => `在第${step}站询问渡客${(step + i) % 40}号。`)
-      for (const i of [0, 1, 2, 0, 1, 0]) {
+      const choices = [0, 1, 2, 3, 4].map(i => `在第${step}站询问渡客${(step + i) % 40}号。`)
+      for (const group of selections) {
+        const inputs = group.map(i => choices[i])
         const t = performance.now()
-        const plan = session.preview(choices[i])
+        const result = batch ? session.previewMany(inputs) : session.preview(inputs[0])
         elapsed += performance.now() - t
-        previews++
-        hash.update(JSON.stringify(plan))
+        previews += inputs.length
+        for (const plan of batch ? result : [result]) hash.update(JSON.stringify(plan))
       }
       const result = await session.turn(choices[0])
       hash.update(JSON.stringify(result.plan))
@@ -40,19 +56,28 @@ async function scenario(capacity) {
     assert.equal(calls, 60)
     const cache = session.previewCacheStats()
     assert.equal(cache.reusedForTurns, capacity ? 60 : 0)
-    return { previews, previewMs: elapsed, calls, cache, sha256: hash.digest('hex') }
+    const previewHits = cache.hits - cache.reusedForTurns
+    if (name === 'enabled') {
+      assert.equal(previewHits, batch ? 660 : 180)
+      assert.equal(cache.misses, previews - previewHits)
+    }
+    return { previews, previewHits, previewMs: elapsed, calls, cache, sha256: hash.digest('hex') }
   } finally {
     await session.closeWhenIdle()
   }
 }
 
-// Warm both paths, then alternate their order. Do not time hashing, writes or model execution.
-for (const capacity of [0, 8]) await scenario(capacity)
-const trials = { disabled: [], enabled: [] }
+// Warm each path and balance order across runs. Hashing, writes and generation are outside the timer.
+const names = previous ? ['disabled', 'enabled', 'previous'] : ['disabled', 'enabled']
+for (const name of names) await scenario(name)
+const trials = Object.fromEntries(names.map(n => [n, []]))
 for (let run = 0; run < 6; run++) {
-  for (const capacity of run % 2 ? [8, 0] : [0, 8]) {
-    const result = await scenario(capacity)
-    trials[capacity ? 'enabled' : 'disabled'].push(result)
+  const offset = run % names.length
+  const order = names.slice(offset).concat(names.slice(0, offset))
+  if (names.length === 3 && run >= 3) order.reverse()
+  for (const name of order) {
+    const result = await scenario(name)
+    trials[name].push(result)
     assert.equal(result.sha256, trials.disabled[0].sha256)
   }
 }
@@ -61,5 +86,7 @@ const median = group => {
   return (ms[2] + ms[3]) / 2
 }
 console.log(JSON.stringify({
-  disabledMs: median(trials.disabled), enabledMs: median(trials.enabled), trials,
+  node: process.version, mode: batch ? 'previewMany' : 'preview', selections,
+  disabledMs: median(trials.disabled), enabledMs: median(trials.enabled),
+  ...(previous && { previousMs: median(trials.previous) }), trials,
 }, null, 2))

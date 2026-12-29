@@ -1,5 +1,5 @@
 export { InkWorld, Session } from './session/session.js'
-export type { OpenSessionOptions, PreviewOptions, TurnOptions, TurnResult } from './session/session.js'
+export type { OpenSessionOptions, PendingTurn, PreviewOptions, TurnCommit, TurnOptions, TurnResult } from './session/session.js'
 export { EchoProvider } from './provider/echo.js'
 export type { EchoBehaviour } from './provider/echo.js'
 export type {

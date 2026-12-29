@@ -15,7 +15,8 @@ for (const name of ['core', 'runtime']) {
   dependencies[manifest.name] = `file:./inkworld-${name}-${manifest.version}.tgz`
 }
 cpSync(join(root, 'skill'), join(folder, 'inkworld-engine'), { recursive: true })
-cpSync(join(root, 'docs/starter.md'), join(folder, 'README.md'))
+const guide = readFileSync(join(root, 'docs/starter.md'), 'utf8')
+writeFileSync(join(folder, 'README.md'), guide.replaceAll('](../skill/', '](inkworld-engine/'))
 cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'))
 writeFileSync(join(folder, 'package.json'), JSON.stringify({
   name: 'inkworld-starter', private: true, type: 'module',

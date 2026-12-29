@@ -20,6 +20,31 @@ function item(overrides: Partial<PlannedItem> = {}): PlannedItem {
 }
 
 describe('renderMessages', () => {
+  it('短文、长篇、同深度与首部截断都和逐条插入保持同一顺序', () => {
+    let seed = 20260820
+    const random = (range: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed % range
+    }
+    for (let trial = 0; trial < 150; trial++) {
+      const base = [
+        item({ content: '开头', position: 'systemTop' }),
+        item({ content: '描述', position: 'afterCharacter' }),
+        item({ content: '回顾', position: 'beforeSummary' }),
+      ].slice(0, random(4))
+      const inserts = Array.from({ length: trial === 0 ? 4096 : random(180) }, (_, index) => {
+        const depths = [null, 0, 1, 2, 3, 128, index + 1, 10000, random(215)]
+        return item({ content: String(index), depth: depths[random(depths.length)]! })
+      })
+      const expected = base.map(row => row.content).concat('问')
+      for (const { content, depth } of inserts.slice().sort((a, b) => (b.depth ?? 0) - (a.depth ?? 0))) {
+        expected.splice(Math.max(0, expected.length - Math.max(1, depth ?? 1)), 0, content)
+      }
+      const result = renderMessages([...base, ...inserts], '问')
+      expect(result.map(row => row.content)).toEqual(expected)
+    }
+  })
+
   it('玩家输入是最后一条 user 消息', () => {
     const messages = renderMessages([], '我推开那扇门')
 

@@ -205,14 +205,23 @@ function makeSignature(visible: VisibleState) {
     else index.set(first, [id])
   })
   return (text: string) => {
-    const seen = new Set<string>()
+    // 大段历史、少量不同首字时，直接按倒排表的固定顺序遍历。
+    // 其他情况下仍扫描输入，避免短句触碰整份词表。
     const hits: number[] = []
-    for (let i = 0; i < text.length; i++) {
-      const first = text[i]!
-      const ids = index.get(first)
-      if (!ids || seen.has(first)) continue
-      seen.add(first)
-      for (const id of ids) if (text.includes(keys[id]!)) hits.push(id)
+    if (index.size < text.length) {
+      for (const [first, ids] of index) {
+        if (!text.includes(first)) continue
+        for (const id of ids) if (text.includes(keys[id]!)) hits.push(id)
+      }
+    } else {
+      const seen = new Set<string>()
+      for (let i = 0; i < text.length; i++) {
+        const first = text[i]!
+        const ids = index.get(first)
+        if (!ids || seen.has(first)) continue
+        seen.add(first)
+        for (const id of ids) if (text.includes(keys[id]!)) hits.push(id)
+      }
     }
     return hits.sort((a, b) => a - b).join(',')
   }
@@ -220,12 +229,16 @@ function makeSignature(visible: VisibleState) {
 
 function copyForInput(plan: ContextPlan, input?: string): ContextPlan {
   // 每个调用者可以自由修改自己的计划。不要共享任何可变叶子。
-  const messages = plan.messages.map(message => ({ ...message }))
+  const messages = plan.messages.map(message => ({ role: message.role, content: message.content }))
   if (input !== undefined) messages[messages.length - 1] = { role: 'user', content: input }
   const { hardRules, recent, memory, summary, lore } = plan.usage
   return {
     ...plan,
-    selected: plan.selected.map(item => ({ ...item, matchedKeys: item.matchedKeys.slice() })),
+    selected: plan.selected.map(item => ({
+      source: item.source, id: item.id, content: item.content, tokenCount: item.tokenCount,
+      bucket: item.bucket, reason: item.reason, matchedKeys: item.matchedKeys.slice(),
+      position: item.position, depth: item.depth, order: item.order, believedByName: item.believedByName,
+    })),
     dropped: plan.dropped.map(item => ({ ...item })),
     usage: {
       hardRules: { ...hardRules }, recent: { ...recent }, memory: { ...memory },
@@ -251,11 +264,10 @@ export function assembleMany(
   if (inputs.length < 8) return inputs.map(input => planVisible(visible, input, options))
 
   const signature = makeSignature(visible)
+  const prefix = scanText(visible, { atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: '' })
   const plans = new Map<string, ContextPlan>()
   return inputs.map(input => {
-    const key = signature(scanText(visible, {
-      atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
-    }))
+    const key = signature(prefix + input)
     const existing = plans.get(key)
     if (existing) return copyForInput(existing, input)
     const plan = planVisible(visible, input, options)

@@ -1,0 +1,39 @@
+{
+  "live": true,
+  "endpoint": "https://text.pollinations.ai/openai",
+  "model": "openai-fast",
+  "requests": [
+    {
+      "operation": "reply",
+      "status": 200,
+      "ms": 6635.157749999999,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "cachedPromptTokens": 0
+    },
+    {
+      "operation": "extract",
+      "status": 200,
+      "ms": 8469.100166000004,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "cachedPromptTokens": 0
+    }
+  ],
+  "cooldownMs": 47003.148833,
+  "commitMs": 6683.09825,
+  "finishedMs": 62164.035042,
+  "rowsAtCommit": 2,
+  "summariesAtCommit": 0,
+  "reply": "蓝色",
+  "correct": true,
+  "summary": "旅人把一盏蓝色的灯交给守卫。",
+  "covered": [
+    [
+      1,
+      2
+    ]
+  ],
+  "facts": 0,
+  "warnings": 0
+}

@@ -36,6 +36,100 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+describe('回复提交与摘要分阶段等待', () => {
+  it('原文落盘即可读取，下一轮仍等待本轮记忆处理完毕', async () => {
+    const provider = new EchoProvider({ replies: ['先到达', '再离开'] })
+    const complete = vi.spyOn(provider, 'complete')
+    const extract = provider.summarizeAndExtract.bind(provider)
+    const gate = deferred<void>()
+    vi.spyOn(provider, 'summarizeAndExtract').mockImplementationOnce(async request => {
+      await gate.promise
+      return extract(request)
+    })
+    const s = await open({ provider, budget: tiny, timeoutMs: 3000 })
+    const pending = s.startTurn('到城门')
+    const next = s.turn('出去')
+    let finished = false
+    void pending.finished.then(() => { finished = true })
+    try {
+      const accepted = await pending.committed
+      expect(accepted).toEqual({ seq: 2, reply: '先到达', replySource: 'provider', violations: [] })
+      expect(s.database.isTransaction).toBe(false)
+      expect(s.turns.range().items.map(row => row.content)).toEqual(['到城门', '先到达'])
+      expect(s.export().summaries).toHaveLength(0)
+      expect(finished).toBe(false)
+      expect(complete).toHaveBeenCalledOnce()
+    } finally {
+      gate.resolve()
+    }
+    expect((await pending.finished).seq).toBe(2)
+    expect((await next).reply).toBe('再离开')
+    expect(complete).toHaveBeenCalledTimes(2)
+    expect(s.export().summaries.length).toBeGreaterThan(0)
+  })
+
+  it('只交付最终一次检查后的回复。修改早期结果不影响存档或完整结果', async () => {
+    const s = await open({ provider: new EchoProvider({ replies: ['枪一', '枪二'] }), maxRegenerations: 1 })
+    s.lore.add({ content: '没有火器', hard: true, forbid: ['枪'] })
+    const pending = s.startTurn('问')
+    const accepted = await pending.committed
+    expect(accepted.reply).toBe('枪二')
+    accepted.violations[0]!.rule = '被外部改写'
+    accepted.reply = '外部回复'
+    const done = await pending.finished
+    expect(done.violations[0]?.rule).toBe('没有火器')
+    expect(done.reply).toBe('枪二')
+    expect(done.usage.modelCalls).toBe(2)
+    expect(s.turns.range().items.at(-1)?.content).toBe('枪二')
+  })
+
+  it('原文写入失败时两个阶段都拒绝，不泄漏未提交回复，队列可继续工作', async () => {
+    const s = await open()
+    s.database.exec(`CREATE TRIGGER fail BEFORE INSERT ON turns WHEN NEW.role='narrator'
+      BEGIN SELECT RAISE(ABORT, '写入失败'); END`)
+    const failure = s.startTurn('不能看到回复')
+    await expect(failure.committed).rejects.toThrow('写入失败')
+    await expect(failure.finished).rejects.toThrow('写入失败')
+    expect(s.turns.range().total).toBe(0)
+    s.database.exec('DROP TRIGGER fail')
+    expect((await s.turn('重试')).seq).toBe(2)
+  })
+
+  it('生成取消和关闭后调用都走拒绝路径，抽取失败保留已提交的回复', async () => {
+    const s = await open({ provider: new EchoProvider({ failExtraction: true }), budget: tiny })
+    const cancelled = s.startTurn('取消', { signal: AbortSignal.abort() })
+    await expect(cancelled.finished).rejects.toMatchObject({ code: 'TURN_ABORTED' })
+    await expect(cancelled.committed).rejects.toMatchObject({ code: 'TURN_ABORTED' })
+    const pending = s.startTurn('继续')
+    expect((await pending.committed).seq).toBe(2)
+    expect((await pending.finished).seq).toBe(2)
+    expect(s.log.query({ type: 'warning' }).total).toBe(1)
+    await s.closeWhenIdle()
+    const closed = s.startTurn('关闭后')
+    await expect(closed.committed).rejects.toMatchObject({ code: 'SESSION_CLOSED' })
+    await expect(closed.finished).rejects.toMatchObject({ code: 'SESSION_CLOSED' })
+  })
+
+  it('可选压缩目标减少重复抽取，不删原文，非法比例阻止会话启动', async () => {
+    for (const ratio of [0, -1, 1.01, NaN, Infinity]) {
+      await expect(open({ compressionTargetRatio: ratio })).rejects.toThrow('compressionTargetRatio')
+    }
+    const run = async (compressionTargetRatio: number) => {
+      const provider = new EchoProvider({ replies: Array(50).fill('Yes') })
+      const extract = vi.spyOn(provider, 'summarizeAndExtract')
+      const s = await open({ provider, budget: { total: 40, shares: DEFAULT_BUDGET.shares },
+        compressionTargetRatio, summariesPerLevel: 100 })
+      for (let i = 0; i < 50; i++) await s.turn('Go')
+      expect(s.turns.range().total).toBe(100)
+      const covered = extract.mock.calls.flatMap(([request]) => request.turns.map(row => row.seq))
+      expect(covered).toEqual(Array.from({ length: covered.length }, (_, i) => i + 1))
+      return extract.mock.calls.length
+    }
+    expect(await run(1)).toBe(40)
+    expect(await run(0.5)).toBe(7)
+  })
+})
+
 describe('写入完整性', () => {
   it('叙述行失败时玩家原文、进度及审计全部回滚，下一轮可以重试', async () => {
     const session = await open()

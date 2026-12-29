@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { planCompression } from '../src/compression.js'
+import { compressionLimits, planCompression } from '../src/compression.js'
 import { DEFAULT_BUDGET } from '../src/types/index.js'
 import { makeState, makeSummary, makeTurn, resetIds } from './fixtures.js'
 
@@ -12,6 +12,30 @@ const config = {
 }
 
 describe('planCompression 的触发条件', () => {
+  it('批量摘要的目标只在超过触发线后生效，保留连续的未覆盖原文', () => {
+    const opts = { ...config, compressionTargetRatio: 0.6 }
+    expect(compressionLimits(opts.budget, opts.compressionTargetRatio)).toEqual({ limit: 500, target: 300 })
+    const turns = [1, 2, 3, 4, 5, 6].map(seq => makeTurn({ seq, tokenCount: 100 }))
+    const state = makeState({ currentSeq: 6, turns })
+    expect(planCompression({ ...state, turns: turns.slice(0, 5) }, opts).shouldCompress).toBe(false)
+    expect(planCompression(state, config).turnSeqs).toEqual([1])
+    expect(planCompression(state, opts).turnSeqs).toEqual([1, 2, 3])
+    const summaries = [makeSummary({ level: 1, coversFromSeq: 1, coversToSeq: 3 })]
+    expect(planCompression({ ...state, summaries }, opts).shouldCompress).toBe(false)
+    const extra = [7, 8, 9].map(seq => makeTurn({ seq, tokenCount: 100 }))
+    expect(planCompression({ ...state, currentSeq: 9, turns: [...turns, ...extra], summaries }, opts)
+      .turnSeqs).toEqual([4, 5, 6])
+  })
+
+  it('拒绝越界或非有限目标比例，仍允许零近场额度', () => {
+    for (const ratio of [0, -0.1, 1.01, Infinity, NaN]) {
+      expect(() => planCompression(makeState(), { ...config, compressionTargetRatio: ratio }))
+        .toThrow('compressionTargetRatio')
+    }
+    expect(compressionLimits({ ...config.budget, total: 1 }, 0.1)).toEqual({ limit: 0, target: 0 })
+    expect(compressionLimits(config.budget)).toEqual({ limit: 500, target: 500 })
+  })
+
   it('未压缩原文在额度内则不压缩', () => {
     const state = makeState({
       currentSeq: 3,

@@ -1,0 +1,84 @@
+{
+  "turns": 500,
+  "entityCount": 8,
+  "seed": 20260820,
+  "goldenCases": 5,
+  "samples": [
+    {
+      "compressionTargetRatio": 1,
+      "completions": 500,
+      "extractions": 490,
+      "totalRequests": 990,
+      "segments": 392,
+      "merges": 98,
+      "coveredThrough": 978,
+      "facts": 404,
+      "transcriptRows": 1000,
+      "transcriptSha256": "f5b310a3bfd09c045278d30716e8e512fea4f0438a8afcfa88a0abf48e71f2ab",
+      "quality": {
+        "unresolvedConflicts": 0,
+        "brokenProvenance": 0,
+        "goldenHitRate": 1,
+        "droppedAlways": 0,
+        "missedCases": []
+      }
+    },
+    {
+      "compressionTargetRatio": 0.85,
+      "completions": 500,
+      "extractions": 306,
+      "totalRequests": 806,
+      "segments": 245,
+      "merges": 61,
+      "coveredThrough": 982,
+      "facts": 257,
+      "transcriptRows": 1000,
+      "transcriptSha256": "f5b310a3bfd09c045278d30716e8e512fea4f0438a8afcfa88a0abf48e71f2ab",
+      "quality": {
+        "unresolvedConflicts": 0,
+        "brokenProvenance": 0,
+        "goldenHitRate": 1,
+        "droppedAlways": 0,
+        "missedCases": []
+      }
+    },
+    {
+      "compressionTargetRatio": 0.7,
+      "completions": 500,
+      "extractions": 153,
+      "totalRequests": 653,
+      "segments": 123,
+      "merges": 30,
+      "coveredThrough": 984,
+      "facts": 135,
+      "transcriptRows": 1000,
+      "transcriptSha256": "f5b310a3bfd09c045278d30716e8e512fea4f0438a8afcfa88a0abf48e71f2ab",
+      "quality": {
+        "unresolvedConflicts": 0,
+        "brokenProvenance": 0,
+        "goldenHitRate": 1,
+        "droppedAlways": 0,
+        "missedCases": []
+      }
+    },
+    {
+      "compressionTargetRatio": 0.5,
+      "completions": 500,
+      "extractions": 102,
+      "totalRequests": 602,
+      "segments": 82,
+      "merges": 20,
+      "coveredThrough": 984,
+      "facts": 94,
+      "transcriptRows": 1000,
+      "transcriptSha256": "f5b310a3bfd09c045278d30716e8e512fea4f0438a8afcfa88a0abf48e71f2ab",
+      "quality": {
+        "unresolvedConflicts": 0,
+        "brokenProvenance": 0,
+        "goldenHitRate": 1,
+        "droppedAlways": 0,
+        "missedCases": []
+      }
+    }
+  ]
+}

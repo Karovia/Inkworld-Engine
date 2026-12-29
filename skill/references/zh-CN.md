@@ -16,9 +16,15 @@
 4. 调用 turn 后先看 violations。超过重生成次数时，回复已入库，是否展示由宿主决定。result.seq 是叙述者句号，用 inspect(result.seq - 1) 查本轮上下文。完整日志受保留窗口限制，摘要日志中仍可能含敏感故事文字。
 5. 对话完成后执行 await session.closeWhenIdle()。用 [示例 09](../examples/09-分岔路与撤销.ts) 备份并验证两条剧情可独立继续。运行中的 WAL 存档应使用 backupTo，直接复制主文件可能遗漏刚提交的内容。
 
+## 提前显示已保存的回复
+
+[示例 12](../examples/12-先读回复再等摘要.ts) 中，调用一次 `const turn = session.startTurn(input)`，等待 `turn.committed`，检查 `violations` 后再显示。等待 `turn.finished` 后再读写记忆。原文没有写入时两项都会失败。摘要失败时，已提交的原文依然保留。下一个回合会等待前一轮的记忆处理完成。
+
+如果摘要请求频繁，可在打开会话时试用 `compressionTargetRatio: 0.7`。只有近期原文超出额度才会多处理一批，给后续回合留出空间。`compressionLimits(budget, ratio)` 可计算触发线和目标值。默认比例为 1。批量处理会改变抽取粒度，先用真实故事测试召回和事实密度。
+
 ## 分支预览和缓存
 
-使用 `session.previewMany([输入一, 输入二], { viewpointEntityId })` 并排查看剧情选择。同一快照下，对相同视角和输入调用 `turn` 可复用计划，默认情况下，每次正式回复仍会请求模型。`session.previewCacheStats()` 提供本地命中量，配置 `previewCacheSize: 0` 即可关闭。
+使用 `session.previewMany([输入一, 输入二], { viewpointEntityId })` 并排查看剧情选择。同一快照下，对相同视角和输入调用 `turn` 可复用计划，默认情况下，每次正式回复仍会请求模型。`session.previewCacheStats()` 中，`hits - reusedForTurns` 代表预览命中量，`batchCoalesced` 单独记录同批合并的重复输入。配置 `previewCacheSize: 0` 即可关闭。
 
 聊天适配器默认以 `prefix` 排列常驻内容，临时触发的设定和摘要随后进入系统消息，显式深度位置和聊天角色保留。需要严格保留原来各块顺序时选 `historyMode: 'chat'`。支持路由键的服务可选配 `promptCacheKey`，避免包含个人信息。通过 `result.usage.cachedPromptTokens` 和 `cacheHitRate` 查询服务端报告，null 表示没有可靠数据。
 

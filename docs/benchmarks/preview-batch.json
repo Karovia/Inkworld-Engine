@@ -1,0 +1,323 @@
+{
+  "node": "v22.22.3",
+  "mode": "previewMany",
+  "selections": [
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    [
+      3,
+      0,
+      1,
+      2
+    ],
+    [
+      1,
+      4,
+      2,
+      0
+    ],
+    [
+      0,
+      4,
+      3,
+      2
+    ]
+  ],
+  "disabledMs": 39.02101949999826,
+  "enabledMs": 23.3808919999949,
+  "previousMs": 41.413355500001444,
+  "trials": {
+    "disabled": [
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 40.7140339999994,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 34.566509000000224,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 57.843710999997256,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 33.44304100000136,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 42.84434099999862,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 37.32800499999712,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      }
+    ],
+    "enabled": [
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 30.524056000000655,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 22.62441399999807,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 24.137369999991733,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 20.148921999996674,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 18.07933600000206,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 660,
+        "previewMs": 30.467827999998917,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 720,
+          "misses": 300,
+          "evictions": 0,
+          "reusedForTurns": 60,
+          "batchCoalesced": 0
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      }
+    ],
+    "previous": [
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 54.453080999999656,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 40.677417000000105,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 40.98212200000307,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 40.89079299999639,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 41.844588999999814,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      },
+      {
+        "previews": 960,
+        "previewHits": 0,
+        "previewMs": 41.962171999999555,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 60,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "e4c66e6d2d68a748ffa0b910414f46e3a1ea83577cfff7ac821119ac6d1665a4"
+      }
+    ]
+  }
+}

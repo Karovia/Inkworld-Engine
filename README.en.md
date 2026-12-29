@@ -49,7 +49,7 @@ try {
 
 ## Integrate with a host app
 
-1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and eleven executable examples.
+1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and twelve executable examples.
 2. Install both tarballs together in your app. For Codex, copy the entire `inkworld-engine/` folder from the kit into your project's `.agents/skills/`. Try “Use $inkworld-engine to add persistent memory to this game. Verify the guard's viewpoint offline before connecting its model.” See the [starter guide](docs/starter.md).
 3. For a Chat Completions endpoint, start with [example 10](skill/examples/10-接入聊天模型.ts). Remove the mock `fetch`, supply a full HTTPS or loopback URL, a model name and an optional server-side API key. Set `extractionModel` for a separate summariser. Other adapters implement `complete` and `summarizeAndExtract`.
 
@@ -60,16 +60,32 @@ try {
 | [Core](packages/core/src) | Pure functions filter by time and perspective, reserve mandatory items, match keywords and aliases, assemble recent dialogue and layered summaries, then apply a token budget. Plans include selected items, reasons, omissions and usage. |
 | [Runtime](packages/runtime/src) | `Session` queues turns. `TurnRunner` coordinates model calls, rule checks, commits and compression. `SessionStore` updates snapshots incrementally. SQLite stores the transcript, memories, logs and field-level audit trail. |
 | [Harness](packages/harness/src) | A deterministic provider drives long sessions. Quality checks cover conflicting facts, provenance, recall and mandatory items. |
-| [Skill](skill/) | Guides a coding agent through integration with [eleven examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
+| [Skill](skill/) | Guides a coding agent through integration with [twelve examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
 
 - **Interactive fiction** can fork a save with `await session.backupTo(newPath)` before a choice. Follow changes to facts and relationships on the timeline.
 - **Role-playing games** can scope beliefs on facts and relationships to a character. Dialogue, summaries, lore and pinned descriptions remain shared. Keep private information separate in the host.
 - **Authoring tools** can inspect a plan before generation, examine the context with `session.inspect(result.seq - 1)`, and trace edits with `facts.history`. `log.revert` accepts only the most recent safe text edit.
 - **Long conversations** retain the original dialogue. Extracted facts with invalid quotations are quarantined. Literal forbidden terms may trigger regeneration. Always check `violations` before displaying a reply.
 
+## When can I display a reply?
+
+Use `await session.turn(input)` to wait for the entire turn. For chat interfaces, [`startTurn`](skill/examples/12-先读回复再等摘要.ts) exposes two stages of the same request.
+
+```ts
+const pending = session.startTurn('What colour is the lantern?')
+const accepted = await pending.committed
+if (!accepted.violations.length) console.log(accepted.reply)
+const result = await pending.finished
+console.log(result.timings.compressionMs)
+```
+
+`committed` resolves after the dialogue transaction succeeds, with the final reply and rule violations. If the write fails, both promises reject. `finished` includes compression, extraction and logging. Later turns wait for this stage. Wait for it before editing or inspecting memories. If extraction fails after commit, check the warning log. The dialogue is already saved.
+
+By default, compression only covers enough old dialogue to bring recent text back within budget. Set `compressionTargetRatio: 0.7` when opening a session to bring unsummarised text down to 70% of that limit after an overflow. This reduced summary and merge requests from 490 to 153 on the 500-turn synthetic test. Larger batches change fact granularity. Test your own stories before adopting this option. It defaults to 1 on each open.
+
 ## Preview plans, provider prefixes and exact replay
 
-Use `session.previewMany([first, second], options)` to compare choices. A matching turn reuses a preview at the same snapshot, time and viewpoint. Read `session.previewCacheStats()` and clear entries with `session.clearPreviewCache()`. Each session retains up to eight plans by default. Set `previewCacheSize: 0` to disable reuse. A preview entry holds only a plan.
+Use `session.previewMany([first, second], options)` to compare choices. A matching turn reuses a preview at the same snapshot, time and viewpoint. Read `session.previewCacheStats()` and clear entries with `session.clearPreviewCache()`. Each session retains up to eight plans by default. Set `previewCacheSize: 0` to disable reuse. A preview entry holds only a plan. A batch only assembles missing inputs. Use `hits - reusedForTurns` for preview hits. `batchCoalesced` counts repeated inputs within one batch separately.
 
 The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system content comes before keyword matches and summaries. Chat roles and explicit depth injections are preserved. Use an opaque `promptCacheKey` only on services that support it. The service supplies `usage.cachedPromptTokens` and `usage.cacheHitRate`. A missing or invalid report yields `null`. Choose `'chat'` for the original system block order.
 
@@ -77,7 +93,7 @@ For reproducible branch tests, create `new ReplayCache(provider, { accept })` pe
 
 ## Performance
 
-On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **91.623 s to 0.812 s**, a **112.8×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 

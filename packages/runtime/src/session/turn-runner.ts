@@ -10,6 +10,7 @@ import {
   planCompression,
   type BudgetConfig,
   type ContextPlan,
+  type Extraction,
   type PlayMode,
   type HistoryMode,
   type SessionState,
@@ -24,6 +25,9 @@ import { SessionStore } from '../storage/session-store.js'
 import { statement } from '../storage/sqlite.js'
 import { insertTurn, type NewTurn } from '../storage/turns.js'
 import { openReplay, type ReplayCache } from './replay-cache.js'
+import {
+  commitExtraction, prepareExtraction, type ExtractionCache, type ExtractionLease, type ExtractionLookup,
+} from './extraction-cache.js'
 import { PreviewCache } from './preview-cache.js'
 import { extractionRequest, persistExtraction } from './extraction.js'
 
@@ -33,6 +37,8 @@ export interface TurnOptions {
   signal?: AbortSignal
   /** 仅用于重复执行完全一致的剧情分支，默认不缓存回复。 */
   replayCache?: ReplayCache
+  /** 各分支可单独复用相同旧文的抽取，无需开启回复重放。 */
+  extractionCache?: ExtractionCache
   /** 单次模型请求的超时，包括抽取。 */
   timeoutMs?: number
 }
@@ -45,6 +51,8 @@ export interface TurnResult {
   seq: number
   reply: string
   replySource: 'provider' | 'replay'
+  /** 本轮成功写入的抽取来源。无需压缩或抽取未提交时为 null。 */
+  extractionSource: 'provider' | 'cache' | null
   violations: Violation[]
   plan: ContextPlan
   /** 包括违规重生成的所有成功 complete 响应，不含抽取调用。 */
@@ -164,6 +172,9 @@ export class TurnRunner {
     checkCancellation(options.signal)
     const timeoutMs = options.timeoutMs ?? this.settings.timeoutMs
     checkTimeout(timeoutMs)
+    const lookup = options.extractionCache
+      ? prepareExtraction(options.extractionCache, this.provider, options.viewpointEntityId ?? null, timeoutMs, options.signal)
+      : undefined
     const start = performance.now()
     const state = this.store.read()
     const playerSeq = state.currentSeq + 1
@@ -232,14 +243,14 @@ export class TurnRunner {
       completion?.flush(this.logger, this.db)
       this.logger.pruneFullPayloads(narratorSeq)
     }
-    const stored = await this.maybeCompress(state, journal, options.signal, timeoutMs, flush)
-    if (!stored) {
+    const extractionSource = await this.maybeCompress(state, journal, options.signal, timeoutMs, flush, lookup)
+    if (!extractionSource) {
       logStart = performance.now()
       this.store.record(flush)
     }
     const end = performance.now()
     return {
-      seq: narratorSeq, reply, replySource, violations, plan, usage,
+      seq: narratorSeq, reply, replySource, extractionSource, violations, plan, usage,
       timings: {
         contextMs,
         modelMs: commitStart - generationStart,
@@ -326,37 +337,47 @@ export class TurnRunner {
 
   private async maybeCompress(
     state: SessionState, journal: TurnJournal, signal: AbortSignal | undefined, timeoutMs: number,
-    flush: (completion: TurnJournal) => void,
-  ): Promise<boolean> {
+    flush: (completion: TurnJournal) => void, lookup: ExtractionLookup | undefined,
+  ): Promise<TurnResult['extractionSource']> {
     const atSeq = state.currentSeq
+    let lease: ExtractionLease
     try {
       const compression = planCompression(state, this.settings)
-      if (!compression.shouldCompress) return false
+      if (!compression.shouldCompress) return null
       journal.record(atSeq, 'compression_triggered', compression)
       const request = extractionRequest(state, compression)
-      const extraction = await requestWithTimeout(
-        requestSignal => this.provider.summarizeAndExtract({
-          ...structuredClone(request), signal: requestSignal,
-        }),
-        timeoutMs, signal,
+      checkCancellation(signal)
+      const probe = lookup?.(request)
+      lease = probe instanceof Promise ? await probe : probe
+      const source = lease?.hit ? 'cache' : 'provider'
+      const result: Extraction = lease?.hit ? JSON.parse(lease.content) : structuredClone(
+        await requestWithTimeout(
+          requestSignal => this.provider.summarizeAndExtract({
+            ...structuredClone(request), signal: requestSignal,
+          }),
+          timeoutMs, signal,
+        ),
       )
       checkCancellation(signal)
-      const result = structuredClone(extraction)
       this.store.writeExtraction(state, target => {
         const completion = new TurnJournal()
         persistExtraction(target, result, request, {
           db: this.db, sessionId: this.sessionId, turnSeq: atSeq,
           actor: 'extractor', reason: '压缩时抽取', eventId: null,
-        }, completion)
+        }, completion, source)
         return completion
       }, flush)
-      return true
+      // 不跨分支传播未提交的结果。每份存档仍独立执行验证、实体解析和审计。
+      commitExtraction(lease, result)
+      return source
     } catch (cause) {
       // 原文已经提交。即使本次抽取取消、超时或回滚，也不能让宿主误以为要重发本轮。
       journal.warn(atSeq, '压缩或抽取失败，本轮跳过', {
         code: cause instanceof InkWorldError ? cause.code : 'EXTRACTION_FAILURE',
       })
-      return false
+      return null
+    } finally {
+      if (lease && !lease.hit) lease.release()
     }
   }
 }

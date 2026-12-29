@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Logger } from '../src/log/logger.js'
 import { DEFAULT_BUDGET } from '@inkworld/core'
 import {
   EchoProvider, InkWorld, ProviderError, type ModelResponse, type OpenSessionOptions, type Session,
@@ -169,6 +170,92 @@ describe('写入完整性', () => {
     expect(session.export().summaries).toHaveLength(1)
     session.database.exec('DROP TRIGGER fail')
     expect((await session.turn('继续')).seq).toBe(4)
+  })
+
+  it('正常抽取与日志共用第二次提交，原文仍在第一次提交时可见', async () => {
+    const session = await open({ budget: tiny })
+    session.preview('走')
+    const writes = vi.spyOn(session.database, 'exec')
+    try {
+      const result = await session.turn('走')
+      expect(writes.mock.calls.filter(([sql]) => sql === 'COMMIT')).toHaveLength(2)
+      expect(session.turns.range().total).toBe(2)
+      expect(session.export().summaries).toHaveLength(1)
+      expect(session.log.query({ type: 'extraction_completed' }).total).toBe(1)
+      expect(Object.values(result.timings).every(t => t >= 0)).toBe(true)
+    } finally {
+      writes.mockRestore()
+    }
+  })
+
+  it('日志引发隐式回滚时仅恢复一次抽取，不重发请求或保留半条日志', async () => {
+    const provider = new EchoProvider()
+    const complete = vi.spyOn(provider, 'complete')
+    const extract = vi.spyOn(provider, 'summarizeAndExtract')
+    const session = await open({ budget: tiny, provider })
+    const log = vi.spyOn(Logger.prototype, 'record').mockImplementationOnce(() => {
+      session.database.exec('ROLLBACK')
+      return null
+    })
+    try {
+      await expect(session.turn('渡河')).resolves.toMatchObject({ seq: 2 })
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(complete).toHaveBeenCalledTimes(1)
+      expect(extract).toHaveBeenCalledTimes(1)
+      expect(session.turns.range().total).toBe(2)
+      expect(session.export().summaries).toHaveLength(1)
+      expect(session.export().facts).toHaveLength(1)
+      expect(session.log.query().total).toBe(0)
+      expect(session.database.isTransaction).toBe(false)
+    } finally {
+      log.mockRestore()
+    }
+    expect((await session.turn('继续')).seq).toBe(4)
+    expect(session.export().summaries).toHaveLength(2)
+  })
+
+  it('回滚后有别的连接接手存档时，跳过已经过期的抽取', async () => {
+    const path = databasePath()
+    const session = await open({ path, budget: tiny })
+    const other = await open({ path })
+    const log = vi.spyOn(Logger.prototype, 'record').mockImplementationOnce(() => {
+      session.database.exec('ROLLBACK')
+      other.lore.add({ content: '别处的新设定' })
+      return null
+    })
+    try {
+      await expect(session.turn('钟响')).resolves.toMatchObject({ seq: 2 })
+      expect(session.export().summaries).toHaveLength(0)
+      expect(session.export().facts).toHaveLength(0)
+      expect(session.log.query({ type: 'warning' }).total).toBe(1)
+      expect(session.log.query({ type: 'extraction_completed' }).total).toBe(0)
+      expect(session.preview('看').selected.some(item => item.content === '别处的新设定')).toBe(true)
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it.each([undefined, tiny])('宿主日志触发器修改记忆后不能沿用旧快照（预算 %j）', async budget => {
+    const session = await open(budget ? { budget } : {})
+    session.lore.add({ content: '门开着', always: true })
+    session.database.exec(`CREATE TEMP TRIGGER update_scene AFTER INSERT ON log_events
+      WHEN NEW.type = 'reply_committed' BEGIN UPDATE lore SET content = '门关了'; END`)
+    expect(session.preview('看').selected.some(item => item.content === '门开着')).toBe(true)
+    await session.turn('关门')
+    const plan = session.preview('看')
+    expect(plan.selected.some(item => item.content === '门关了')).toBe(true)
+    expect(plan.selected.some(item => item.content === '门开着')).toBe(false)
+  })
+
+  it('临时日志触发器触发回滚后停止写入后续事件，原文、事实和摘要仍完整', async () => {
+    const session = await open({ budget: tiny })
+    session.database.exec(`CREATE TEMP TRIGGER stop_logging BEFORE INSERT ON log_events
+      WHEN NEW.type = 'reply_committed' BEGIN SELECT RAISE(ROLLBACK, '日志磁盘故障'); END`)
+    await expect(session.turn('走')).resolves.toMatchObject({ seq: 2 })
+    expect(session.log.query().total).toBe(0)
+    expect(session.turns.range().total).toBe(2)
+    expect(session.export().facts).toHaveLength(1)
+    expect(session.export().summaries).toHaveLength(1)
   })
 
   it('审计失败拒绝写入，更新约束失败不产生虚假历史', async () => {

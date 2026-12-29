@@ -202,7 +202,7 @@ export class TurnRunner {
         attempts: usage.attempts,
         code: cause instanceof InkWorldError ? cause.code : 'PROVIDER_FAILURE',
       })
-      this.store.record(() => journal.flush(this.logger))
+      this.store.record(() => journal.flush(this.logger, this.db))
       throw cause
     }
     const commitStart = performance.now()
@@ -228,12 +228,18 @@ export class TurnRunner {
     const replySource = replay?.hit ? 'replay' : 'provider'
     committed?.({ seq: narratorSeq, reply, replySource, violations: violations.map(v => ({ ...v })) })
     const compressionStart = performance.now()
-    await this.maybeCompress(state, journal, options.signal, timeoutMs)
-    const logStart = performance.now()
-    this.store.record(() => {
-      journal.flush(this.logger)
+    let logStart = 0
+    const flush = (completion?: TurnJournal) => {
+      logStart = performance.now()
+      journal.flush(this.logger, this.db)
+      completion?.flush(this.logger, this.db)
       this.logger.pruneFullPayloads(narratorSeq)
-    })
+    }
+    const stored = await this.maybeCompress(state, journal, options.signal, timeoutMs, flush)
+    if (!stored) {
+      logStart = performance.now()
+      this.store.record(flush)
+    }
     if (replay && !replay.hit && !violations.length) replay.commit(reply)
     const end = performance.now()
     return {
@@ -305,11 +311,14 @@ export class TurnRunner {
     }
   }
 
-  private async maybeCompress(state: SessionState, journal: TurnJournal, signal: AbortSignal | undefined, timeoutMs: number) {
+  private async maybeCompress(
+    state: SessionState, journal: TurnJournal, signal: AbortSignal | undefined, timeoutMs: number,
+    flush: (completion: TurnJournal) => void,
+  ): Promise<boolean> {
     const atSeq = state.currentSeq
     try {
       const compression = planCompression(state, this.settings)
-      if (!compression.shouldCompress) return
+      if (!compression.shouldCompress) return false
       journal.record(atSeq, 'compression_triggered', compression)
       const request = extractionRequest(state, compression)
       const extraction = await requestWithTimeout(
@@ -319,17 +328,22 @@ export class TurnRunner {
         timeoutMs, signal,
       )
       checkCancellation(signal)
-      this.store.write(state, () => {
-        persistExtraction(state, structuredClone(extraction), request, {
+      const result = structuredClone(extraction)
+      this.store.writeExtraction(state, target => {
+        const completion = new TurnJournal()
+        persistExtraction(target, result, request, {
           db: this.db, sessionId: this.sessionId, turnSeq: atSeq,
           actor: 'extractor', reason: '压缩时抽取', eventId: null,
-        }, journal)
-      })
+        }, completion)
+        return completion
+      }, flush)
+      return true
     } catch (cause) {
       // 原文已经提交。即使本次抽取取消、超时或回滚，也不能让宿主误以为要重发本轮。
       journal.warn(atSeq, '压缩或抽取失败，本轮跳过', {
         code: cause instanceof InkWorldError ? cause.code : 'EXTRACTION_FAILURE',
       })
+      return false
     }
   }
 }

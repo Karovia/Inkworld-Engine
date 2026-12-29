@@ -1,6 +1,7 @@
 {
   "name": "inkworld",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "test": "pnpm build && vitest run",

@@ -113,4 +113,8 @@ pnpm benchmark       # Three independent 500-turn sessions by default
 pnpm pack:sdk        # Produce a portable starter kit
 ```
 
-[Original design](InkWorld_PRD.md) · [Implementation notes](docs/superpowers/) · [MIT license](LICENSE)
+[Original design](InkWorld_PRD.md) · [Implementation notes](docs/superpowers/) · [MIT + NO CLAUDE](LICENSE)
+
+## License
+
+Starting with SDK 0.2.0, InkWorld Engine and its integration skill are source-available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the parties defined there. See Section 2(c) for independent users’ choice of tools. Copies previously distributed under MIT retain their original terms. Third-party dependencies retain their own licenses.

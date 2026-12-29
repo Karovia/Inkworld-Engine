@@ -1,6 +1,6 @@
 {
   "name": "@inkworld/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "dependencies": {
@@ -15,7 +15,7 @@
   },
   "types": "./dist/index.d.ts",
   "description": "Pure context planning, memory extraction and rule checks for narrative AI.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "files": [
     "dist"
   ],

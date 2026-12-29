@@ -34,15 +34,19 @@ export function renderMessages(selected: PlannedItem[], input: string): Message[
   const { messages, atDepth } = splitMessages(selected)
   messages.push({ role: 'user', content: input })
 
-  // 兼容旧存档的 depth 排列
+  if (!atDepth.length) return messages
+  // 深度从大到小，插入位置只会向右移动。已确定的前缀直接写入结果，
+  // 尾部倒序存放，每条消息只入栈、出栈一次，避免逐次 splice 搬移长对话。
   atDepth.sort((left, right) => (right.depth ?? 0) - (left.depth ?? 0))
+  const tail = messages.reverse()
+  const result: Message[] = []
   for (const item of atDepth) {
-    const depth = Math.max(1, item.depth ?? 1)
-    const insertAt = Math.max(0, messages.length - depth)
-    messages.splice(insertAt, 0, { role: 'system', content: renderContent(item) })
+    const depth = Math.max(1, Math.ceil(item.depth ?? 1))
+    while (tail.length > depth) result.push(tail.pop()!)
+    tail.push({ role: 'system', content: renderContent(item) })
   }
-
-  return messages
+  while (tail.length) result.push(tail.pop()!)
+  return result
 }
 
 function prefixBlocks(selected: PlannedItem[]) {

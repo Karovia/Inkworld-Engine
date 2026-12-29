@@ -23,6 +23,7 @@ import type { ModelProvider, ModelResponse } from '../provider/types.js'
 import { SessionStore } from '../storage/session-store.js'
 import { statement } from '../storage/sqlite.js'
 import { insertTurn, type NewTurn } from '../storage/turns.js'
+import { openReplay, type ReplayCache } from './replay-cache.js'
 import { PreviewCache } from './preview-cache.js'
 import { extractionRequest, persistExtraction } from './extraction.js'
 
@@ -30,6 +31,8 @@ export interface TurnOptions {
   /** 限定事实、关系中可见的主观认知；原文、摘要和世界观仍为全局共享。 */
   viewpointEntityId?: number
   signal?: AbortSignal
+  /** 仅用于重复执行完全一致的剧情分支，默认不缓存回复。 */
+  replayCache?: ReplayCache
   /** 单次模型请求的超时，包括抽取。 */
   timeoutMs?: number
 }
@@ -41,6 +44,7 @@ export interface PreviewOptions extends Pick<TurnOptions, 'viewpointEntityId'> {
 export interface TurnResult {
   seq: number
   reply: string
+  replySource: 'provider' | 'replay'
   violations: Violation[]
   plan: ContextPlan
   /** 包括违规重生成的所有成功 complete 响应，不含抽取调用。 */
@@ -173,11 +177,19 @@ export class TurnRunner {
     const usage: TurnResult['usage'] = {
       promptTokens: 0, cachedPromptTokens: 0, cacheHitRate: null, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
     }
+    const replay = options.replayCache
+      ? openReplay(options.replayCache, this.provider, state, plan, options.viewpointEntityId ?? null)
+      : undefined
     let reply = ''
     let violations: Violation[] = []
     const generationStart = performance.now()
     try {
-      for (let attempt = 0; attempt <= this.settings.maxRegenerations; attempt++) {
+      if (replay?.hit) {
+        reply = replay.content
+        usage.cachedPromptTokens = null
+        journal.record(playerSeq, 'rule_checked', { violations, attempt: 0, source: 'replay' })
+      }
+      for (let attempt = 0; !replay?.hit && attempt <= this.settings.maxRegenerations; attempt++) {
         const response = await this.generate(plan, usage, journal, options.signal, timeoutMs)
         reply = response.content
         violations = checkHardRules(reply, state.lore)
@@ -210,7 +222,9 @@ export class TurnRunner {
       state.currentSeq = narratorSeq
     })
     this.cache.clear()
-    journal.record(narratorSeq, 'reply_committed', { reply, violations })
+    journal.record(narratorSeq, 'reply_committed', {
+      reply, violations, ...(replay?.hit ? { source: 'replay' } : {}),
+    })
     const compressionStart = performance.now()
     await this.maybeCompress(state, journal, options.signal, timeoutMs)
     const logStart = performance.now()
@@ -218,9 +232,10 @@ export class TurnRunner {
       journal.flush(this.logger)
       this.logger.pruneFullPayloads(narratorSeq)
     })
+    if (replay && !replay.hit && !violations.length) replay.commit(reply)
     const end = performance.now()
     return {
-      seq: narratorSeq, reply, violations, plan, usage,
+      seq: narratorSeq, reply, replySource: replay?.hit ? 'replay' : 'provider', violations, plan, usage,
       timings: {
         contextMs,
         modelMs: commitStart - generationStart,

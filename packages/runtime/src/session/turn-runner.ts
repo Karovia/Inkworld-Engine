@@ -68,8 +68,12 @@ export interface TurnResult {
   }
 }
 
+/** 原文事务提交后的独立结果。摘要和日志可能仍在写入。 */
+export type TurnCommit = Pick<TurnResult, 'seq' | 'reply' | 'replySource' | 'violations'>
+
 export interface RunnerSettings {
   previewCacheSize: number
+  compressionTargetRatio: number
   budget: BudgetConfig
   playMode: PlayMode
   historyMode: HistoryMode
@@ -156,7 +160,7 @@ export class TurnRunner {
     }
   }
 
-  async run(input: string, options: TurnOptions): Promise<TurnResult> {
+  async run(input: string, options: TurnOptions, committed?: (value: TurnCommit) => void): Promise<TurnResult> {
     checkCancellation(options.signal)
     const timeoutMs = options.timeoutMs ?? this.settings.timeoutMs
     checkTimeout(timeoutMs)
@@ -220,6 +224,9 @@ export class TurnRunner {
     journal.record(narratorSeq, 'reply_committed', {
       reply, violations, ...(replay?.hit ? { source: 'replay' } : {}),
     })
+    // 仅把已落盘的最终文本交给等待中的界面，废弃的重试或写入失败的草稿不可见。
+    const replySource = replay?.hit ? 'replay' : 'provider'
+    committed?.({ seq: narratorSeq, reply, replySource, violations: violations.map(v => ({ ...v })) })
     const compressionStart = performance.now()
     await this.maybeCompress(state, journal, options.signal, timeoutMs)
     const logStart = performance.now()
@@ -230,7 +237,7 @@ export class TurnRunner {
     if (replay && !replay.hit && !violations.length) replay.commit(reply)
     const end = performance.now()
     return {
-      seq: narratorSeq, reply, replySource: replay?.hit ? 'replay' : 'provider', violations, plan, usage,
+      seq: narratorSeq, reply, replySource, violations, plan, usage,
       timings: {
         contextMs,
         modelMs: commitStart - generationStart,

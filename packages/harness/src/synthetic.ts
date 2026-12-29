@@ -16,6 +16,7 @@ export interface SyntheticOptions {
   turns: number
   entityCount: number
   seed: number
+  compressionTargetRatio?: number
 }
 
 /** 合成会话用的预算：recent 1000 token，让 500 轮内多次触发压缩与分层合并 */
@@ -155,6 +156,7 @@ export async function runSyntheticSession(options: SyntheticOptions): Promise<Sy
     title: `合成会话 seed=${options.seed}`,
     provider,
     budget: SYNTHETIC_BUDGET,
+    compressionTargetRatio: options.compressionTargetRatio ?? 1,
     logLevel: 'full',
     retryDelayMs: 0,
   })

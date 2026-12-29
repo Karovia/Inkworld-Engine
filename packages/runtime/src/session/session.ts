@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  DEFAULT_BUDGET, HISTORY_MODES, InkWorldError, enumError, type BudgetConfig, type HistoryMode, type PlayMode,
+  DEFAULT_BUDGET, HISTORY_MODES, InkWorldError, compressionLimits, enumError,
+  type BudgetConfig, type HistoryMode, type PlayMode,
 } from '@inkworld/core'
 import { LOG_LEVELS, type LogLevel } from '../log/levels.js'
 import { Logger, type EventFilter } from '../log/logger.js'
@@ -15,10 +16,17 @@ import { exportSnapshot } from './export.js'
 import { memoryApi, type WriteOptions } from './memory.js'
 import { queryTimeline, queryTurns, type TimelineFilter, type TurnFilter } from './read-api.js'
 import {
-  TurnRunner, type PreviewOptions, type RunnerSettings, type TurnOptions, type TurnResult,
+  TurnRunner, type PreviewOptions, type RunnerSettings, type TurnCommit, type TurnOptions, type TurnResult,
 } from './turn-runner.js'
 
-export type { PreviewOptions, TurnOptions, TurnResult } from './turn-runner.js'
+export type { PreviewOptions, TurnCommit, TurnOptions, TurnResult } from './turn-runner.js'
+
+export interface PendingTurn {
+  /** 原文事务已提交。请检查 violations 后再展示。 */
+  committed: Promise<TurnCommit>
+  /** 本轮的摘要处理和日志阶段也已结束，与 turn() 同样的结果。 */
+  finished: Promise<TurnResult>
+}
 
 export interface OpenSessionOptions {
   path: string
@@ -28,6 +36,8 @@ export interface OpenSessionOptions {
   historyMode?: HistoryMode
   /** 在本会话复用同一快照、时间点、视角和输入的预览计划。默认 8，0 关闭。 */
   previewCacheSize?: number
+  /** 超出近场额度才触发。设为 0.7 可压到额度的七成以内。每次打开时指定，默认 1。 */
+  compressionTargetRatio?: number
   scanDepth?: number
   summariesPerLevel?: number
   logLevel?: LogLevel
@@ -107,6 +117,19 @@ export class Session {
   turn(input: string, options: TurnOptions = {}): Promise<TurnResult> {
     const request = { ...options }
     return this.enqueue(() => this.runner.run(input, request))
+  }
+
+  /** 同一个排队任务，两次可等待的进度。先显示已提交的回复，再等记忆写入完成。 */
+  startTurn(input: string, options: TurnOptions = {}): PendingTurn {
+    const request = { ...options }
+    let finished!: Promise<TurnResult>
+    const committed = new Promise<TurnCommit>((resolve, reject) => {
+      finished = this.enqueue(() => this.runner.run(input, request, resolve))
+      void finished.catch(reject)
+    })
+    // 只等待 finished 时也要观察另一项的同一错误。原始 Promise 仍正常拒绝。
+    void committed.catch(() => {})
+    return { committed, finished }
   }
 
   /** 与 turn 共用队列，可在两个剧情选择之间保留一份可独立打开的存档。 */
@@ -216,8 +239,10 @@ function resolveSettings(options: OpenSessionOptions, saved?: SavedOptions) {
   }
   const timeoutMs = options.timeoutMs ?? 60_000
   checkTimeout(timeoutMs)
+  const compressionTargetRatio = options.compressionTargetRatio ?? 1
+  compressionLimits(budget, compressionTargetRatio)
   return {
-    budget, logLevel, timeoutMs, historyMode,
+    budget, logLevel, timeoutMs, historyMode, compressionTargetRatio,
     previewCacheSize: integer('previewCacheSize', options.previewCacheSize ?? 8, 0),
     playMode: saved?.play_mode ?? 'ensemble',
     scanDepth: integer('scanDepth', options.scanDepth ?? saved?.scan_depth ?? 3, 0),

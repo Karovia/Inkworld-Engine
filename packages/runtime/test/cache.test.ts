@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatCompletionsProvider, EchoProvider, InkWorld, type Session } from '../src/index.js'
+import { PreviewCache } from '../src/session/preview-cache.js'
 
 const sessions: Session[] = []
 const temp: string[] = []
@@ -17,6 +18,86 @@ async function open(previewCacheSize = 2, path = ':memory:', provider = new Echo
 }
 
 describe('会话预览缓存', () => {
+  it('批量预览只组装未命中的输入，整批命中时不运行组装器', async () => {
+    const s = await open(0)
+    const cache = new PreviewCache(3)
+    const snapshot = {}
+    const build = vi.fn((items: readonly string[]) => items.map(i => s.preview(i)))
+    const run = (items: string[]) => cache.batch(snapshot, 1, null, items, build)
+    run(['甲', '乙', '甲'])
+    expect(build.mock.calls).toEqual([[['甲', '乙']]])
+    expect(run(['乙', '甲'])).toEqual([s.preview('乙'), s.preview('甲')])
+    expect(build).toHaveBeenCalledTimes(1)
+    const inputs = ['丙', '乙', '丁', '丙', '甲']
+    expect(run(inputs)).toEqual(inputs.map(i => s.preview(i)))
+    expect(build.mock.calls[1]).toEqual([['丙', '丁']])
+    expect(cache.stats()).toMatchObject({ hits: 4, misses: 4, batchCoalesced: 2, size: 3 })
+    run(['丁', '丙', '甲'])
+    expect(build).toHaveBeenCalledTimes(2)
+    run(['乙'])
+    expect(build.mock.calls[2]).toEqual([['乙']])
+  })
+
+  it('单条、批次和正式回合共享计划，重复选项的可变字段互不影响', async () => {
+    const s = await open(2)
+    s.lore.add({ content: '码头', keys: ['渡船'] })
+    const expected = s.preview('渡船')
+    const [row, another, duplicate] = s.previewMany(['渡船', '沿河走', '渡船'])
+    row!.selected[0]!.matchedKeys.push('错误')
+    row!.messages[0]!.content = '已修改'
+    row!.usage.lore.used = 0
+    another!.messages.length = 0
+    expect(duplicate).toEqual(expected)
+    expect(s.previewMany(['渡船'])[0]).toEqual(expected)
+    expect(s.preview('沿河走').messages.at(-1)?.content).toBe('沿河走')
+    expect((await s.turn('渡船')).plan).toEqual(expected)
+    expect(s.previewCacheStats()).toMatchObject({
+      hits: 4, misses: 2, batchCoalesced: 1, reusedForTurns: 1, size: 0,
+    })
+  })
+
+  it('批次隔离角色与时间。写入、另一个会话的提交及事务回滚不能读到旧结果', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'inkworld-batch-'))
+    temp.push(dir)
+    const path = join(dir, 'save.db')
+    const s = await open(8, path)
+    const other = await open(8, path)
+    const guard = s.entities.add({ name: '守卫', kind: 'person' })
+    const actor = s.entities.add({ name: '旅人', kind: 'person' })
+    const id = s.facts.add({ entityId: actor, content: '甲', always: true, believedBy: guard })
+    await s.turn('入城')
+    const query = (viewpointEntityId = guard, atSeq = 3) =>
+      s.previewMany(['问', '走'], { atSeq, viewpointEntityId })[0]!.selected[0]?.content
+    expect(query()).toBe('甲')
+    expect(query()).toBe('甲')
+    expect(query(actor)).not.toBe('甲')
+    expect(query(guard, 1)).toBe('甲')
+    expect(s.previewCacheStats()).toMatchObject({ hits: 2, misses: 6, size: 6 })
+    s.database.exec("BEGIN; UPDATE facts SET content = '临时'")
+    expect(query()).toBe('临时')
+    expect(s.previewCacheStats().size).toBe(0)
+    s.database.exec('ROLLBACK')
+    expect(query()).toBe('甲')
+    other.facts.update(id, { content: '乙' })
+    expect(query()).toBe('乙')
+    s.facts.update(id, { content: '丙' })
+    expect(query()).toBe('丙')
+    expect(s.previewCacheStats().hits).toBe(2)
+  })
+
+  it('预览缓存关闭或输入过长时保持原有组装路径。出错不污染缓存', async () => {
+    const cold = await open(0)
+    const s = await open(2)
+    const large = '雨'.repeat(4097)
+    expect(s.previewMany([large, large])).toEqual(cold.previewMany([large, large]))
+    expect(cold.previewMany(['雨', '雨'])).toEqual([s.preview('雨'), s.preview('雨')])
+    expect(cold.previewCacheStats()).toMatchObject({ size: 0, misses: 0, hits: 0, batchCoalesced: 0 })
+    const stats = s.previewCacheStats()
+    expect(stats).toMatchObject({ size: 1, misses: 1, hits: 1, batchCoalesced: 0 })
+    expect(() => s.previewMany(['雨', '无效\0'])).toThrow('input')
+    expect(s.previewCacheStats()).toEqual(stats)
+  })
+
   it('LRU 淘汰、隔离结果、带入正式轮次，但每次正式生成都调用 provider', async () => {
     const provider = new EchoProvider()
     const complete = vi.spyOn(provider, 'complete')

@@ -40,7 +40,7 @@ export interface BucketUsage {
   used: number
 }
 
-export const HISTORY_MODES = ['legacy', 'chat'] as const
+export const HISTORY_MODES = ['legacy', 'chat', 'prefix'] as const
 export type HistoryMode = (typeof HISTORY_MODES)[number]
 
 export interface Message {

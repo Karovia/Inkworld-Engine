@@ -26,6 +26,8 @@ export interface OpenSessionOptions {
   provider: ModelProvider
   budget?: BudgetConfig
   historyMode?: HistoryMode
+  /** 在本会话复用同一快照、时间点、视角和输入的预览计划。默认 8，0 关闭。 */
+  previewCacheSize?: number
   scanDepth?: number
   summariesPerLevel?: number
   logLevel?: LogLevel
@@ -92,6 +94,15 @@ export class Session {
     return this.runner.previewMany(inputs, options)
   }
 
+  /** 预览缓存命中统计。与服务端报告的 prompt token 命中量独立。 */
+  previewCacheStats() {
+    return this.runner.cache.stats()
+  }
+
+  clearPreviewCache() {
+    this.runner.cache.clear()
+  }
+
   /** 同一会话的并发请求依次执行；一轮失败不会阻塞后面的轮次。 */
   turn(input: string, options: TurnOptions = {}): Promise<TurnResult> {
     const request = { ...options }
@@ -151,6 +162,7 @@ export class Session {
       throw new InkWorldError('还有未完成的轮次，请使用 await session.closeWhenIdle()。', 'SESSION_BUSY')
     }
     this.closing = true
+    this.clearPreviewCache()
     if (this.db.isOpen) closeDatabase(this.db)
   }
 
@@ -206,6 +218,7 @@ function resolveSettings(options: OpenSessionOptions, saved?: SavedOptions) {
   checkTimeout(timeoutMs)
   return {
     budget, logLevel, timeoutMs, historyMode,
+    previewCacheSize: integer('previewCacheSize', options.previewCacheSize ?? 8, 0),
     playMode: saved?.play_mode ?? 'ensemble',
     scanDepth: integer('scanDepth', options.scanDepth ?? saved?.scan_depth ?? 3, 0),
     summariesPerLevel: integer('summariesPerLevel',

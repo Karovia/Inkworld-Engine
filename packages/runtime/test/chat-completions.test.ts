@@ -107,6 +107,7 @@ describe('ChatCompletionsProvider', () => {
     try {
       const result = await session.turn('你好')
       expect(result.usage).toEqual({
+      cachedPromptTokens: null, cacheHitRate: null,
         promptTokens: 25, completionTokens: 5, attempts: 2, modelCalls: 1, costUsd: null,
       })
       await expect(session.turn('拒绝')).rejects.toMatchObject({

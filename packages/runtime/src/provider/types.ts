@@ -8,6 +8,8 @@ export interface ModelRequest {
 export interface ModelResponse {
   content: string
   promptTokens: number
+  /** 模型服务报告的缓存命中量。缺失表示未知，0 代表服务明确报告未命中。 */
+  cachedPromptTokens?: number
   completionTokens: number
   model: string
   /** 本次调用的实际费用；未返回时不臆测价格 */

@@ -23,6 +23,7 @@ import type { ModelProvider, ModelResponse } from '../provider/types.js'
 import { SessionStore } from '../storage/session-store.js'
 import { statement } from '../storage/sqlite.js'
 import { insertTurn, type NewTurn } from '../storage/turns.js'
+import { PreviewCache } from './preview-cache.js'
 import { extractionRequest, persistExtraction } from './extraction.js'
 
 export interface TurnOptions {
@@ -45,6 +46,9 @@ export interface TurnResult {
   /** 包括违规重生成的所有成功 complete 响应，不含抽取调用。 */
   usage: {
     promptTokens: number
+    /** 任一成功调用未报告命中数时，两项都为 null。 */
+    cachedPromptTokens: number | null
+    cacheHitRate: number | null
     completionTokens: number
     modelCalls: number
     attempts: number
@@ -61,6 +65,7 @@ export interface TurnResult {
 }
 
 export interface RunnerSettings {
+  previewCacheSize: number
   budget: BudgetConfig
   playMode: PlayMode
   historyMode: HistoryMode
@@ -74,6 +79,7 @@ export interface RunnerSettings {
 
 export class TurnRunner {
   private readonly store: SessionStore
+  readonly cache: PreviewCache
 
   constructor(
     private readonly db: DatabaseSync,
@@ -83,6 +89,7 @@ export class TurnRunner {
     private readonly settings: RunnerSettings,
   ) {
     this.store = new SessionStore(db, sessionId)
+    this.cache = new PreviewCache(settings.previewCacheSize)
   }
 
   preview(input: string, options: PreviewOptions = {}): ContextPlan {
@@ -94,7 +101,14 @@ export class TurnRunner {
     const { prior, atSeq } = this.previewState(options)
     if (!Array.isArray(inputs)) throw new InkWorldError('inputs 必须是数组。', 'INVALID_INPUT')
     for (const input of inputs) this.checkInput(input)
-    return assembleMany(prior, inputs, this.contextOptions(prior, atSeq, options))
+    const config = this.contextOptions(prior, atSeq, options)
+    const plans = assembleMany(prior, inputs, config)
+    // 只复制能留在有界缓存中的候选。
+    for (let i = Math.max(0, inputs.length - this.settings.previewCacheSize); i < inputs.length; i++) {
+      const key = this.cache.key(this.store.cacheVersion, atSeq, config.viewpointEntityId, inputs[i]!)
+      this.cache.remember(key, plans[i]!)
+    }
+    return plans
   }
 
   private previewState(options: PreviewOptions) {
@@ -112,9 +126,15 @@ export class TurnRunner {
     return { prior, atSeq }
   }
 
-  private context(state: SessionState, input: string, atSeq: number, options: PreviewOptions) {
+  private context(state: SessionState, input: string, atSeq: number, options: PreviewOptions, forTurn = false) {
     this.checkInput(input)
-    return assemble(state, input, this.contextOptions(state, atSeq, options))
+    const config = this.contextOptions(state, atSeq, options)
+    const key = this.cache.key(this.store.cacheVersion, atSeq, config.viewpointEntityId, input)
+    const cached = this.cache.lookup(key, forTurn)
+    if (cached) return cached
+    const plan = assemble(state, input, config)
+    if (!forTurn) this.cache.remember(key, plan)
+    return plan
   }
 
   private checkInput(input: string) {
@@ -145,13 +165,13 @@ export class TurnRunner {
     const state = this.store.read()
     const playerSeq = state.currentSeq + 1
     const narratorSeq = playerSeq + 1
-    const plan = this.context(state, input, playerSeq, options)
+    const plan = this.context(state, input, playerSeq, options, true)
     const contextMs = performance.now() - start
     const journal = new TurnJournal()
     journal.record(playerSeq, 'turn_started', { input })
     journal.record(playerSeq, 'context_assembled', encodeContext(plan), Math.round(contextMs))
     const usage: TurnResult['usage'] = {
-      promptTokens: 0, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
+      promptTokens: 0, cachedPromptTokens: 0, cacheHitRate: null, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
     }
     let reply = ''
     let violations: Violation[] = []
@@ -189,6 +209,7 @@ export class TurnRunner {
         .run(narratorSeq, this.sessionId)
       state.currentSeq = narratorSeq
     })
+    this.cache.clear()
     journal.record(narratorSeq, 'reply_committed', { reply, violations })
     const compressionStart = performance.now()
     await this.maybeCompress(state, journal, options.signal, timeoutMs)
@@ -237,12 +258,20 @@ export class TurnRunner {
           throw new ProviderError('模型响应需要 content、model 和非负 token 统计。', false)
         }
         usage.promptTokens += response.promptTokens
+        const cached = response.cachedPromptTokens
+        const measured = cached !== undefined && Number.isSafeInteger(cached) &&
+          cached >= 0 && cached <= response.promptTokens
+        usage.cachedPromptTokens = usage.cachedPromptTokens === null || !measured
+          ? null : usage.cachedPromptTokens + cached
+        usage.cacheHitRate = usage.cachedPromptTokens !== null && usage.promptTokens > 0
+          ? usage.cachedPromptTokens / usage.promptTokens : null
         usage.completionTokens += response.completionTokens
         usage.modelCalls++
         usage.costUsd = usage.costUsd === null || response.costUsd === undefined
           ? null : usage.costUsd + response.costUsd
         journal.record(plan.atSeq, 'model_called', {
           model: response.model,
+          ...(measured ? { cachedPromptTokens: cached } : {}),
           promptTokens: response.promptTokens,
           completionTokens: response.completionTokens,
           costUsd: response.costUsd,

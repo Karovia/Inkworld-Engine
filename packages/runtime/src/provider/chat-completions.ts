@@ -11,6 +11,11 @@ export interface ChatCompletionsOptions {
   extractionModel?: string
   /** 是否发送 response_format=json_object，供不支持该字段的兼容服务关闭。 */
   jsonMode?: boolean
+  /** 仅显式配置才发送给支持 prompt_cache_key 的服务。避免在键中包含个人信息。 */
+  promptCacheKey?: string
+  /** 仅限制对话回复，不截断结构化抽取。 */
+  maxTokens?: number
+  temperature?: number
   /** 宿主可注入自己的传输层。 */
   fetch?: typeof globalThis.fetch
 }
@@ -31,7 +36,7 @@ function invalidResponse(): never {
 /** 不依赖特定模型 SDK。仅向显式指定的端点发请求，凭据不进入会话数据和错误信息。 */
 export class ChatCompletionsProvider implements ModelProvider {
   readonly name = 'chat-completions'
-  readonly historyMode = 'chat' as const
+  readonly historyMode = 'prefix' as const
   readonly #options: ChatCompletionsOptions
 
   constructor(options: ChatCompletionsOptions) {
@@ -42,6 +47,17 @@ export class ChatCompletionsProvider implements ModelProvider {
       throw new ProviderError('endpoint 需要 HTTPS 或本机回环地址；密钥请通过 apiKey 传入。', false)
     }
     if (!options.model.trim()) throw new ProviderError('请指定 model。', false)
+    if (options.maxTokens !== undefined &&
+        (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)) {
+      throw new ProviderError('maxTokens 必须是正整数。', false)
+    }
+    if (options.temperature !== undefined &&
+        (!Number.isFinite(options.temperature) || options.temperature < 0 || options.temperature > 2)) {
+      throw new ProviderError('temperature 必须在 0 到 2 之间。', false)
+    }
+    if (options.promptCacheKey !== undefined && !options.promptCacheKey.trim()) {
+      throw new ProviderError('promptCacheKey 不可为空。', false)
+    }
     this.#options = { ...options }
   }
 
@@ -96,6 +112,11 @@ export class ChatCompletionsProvider implements ModelProvider {
         },
         body: JSON.stringify({
           model, messages, stream: false,
+          ...(!extract ? {
+            prompt_cache_key: this.#options.promptCacheKey,
+            max_tokens: this.#options.maxTokens,
+            temperature: this.#options.temperature,
+          } : {}),
           ...(extract && jsonMode ? { response_format: { type: 'json_object' } } : {}),
         }),
       })
@@ -112,11 +133,22 @@ export class ChatCompletionsProvider implements ModelProvider {
     const body = await response.json().catch(invalidResponse) as {
       choices?: { message?: { content?: unknown } }[]
       model?: unknown
-      usage?: { prompt_tokens?: number; completion_tokens?: number }
+      usage?: {
+        prompt_tokens?: number
+        completion_tokens?: number
+        prompt_tokens_details?: { cached_tokens?: number }
+        prompt_cache_hit_tokens?: number
+      }
     }
     const content = body?.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) invalidResponse()
+    const reported = body.usage?.prompt_tokens
+    const cached = body.usage?.prompt_tokens_details?.cached_tokens ?? body.usage?.prompt_cache_hit_tokens
+    // 只采纳服务实际返回、口径明确的计数，不能把本地估算的共同前缀当作命中。
+    const known = cached !== undefined && Number.isSafeInteger(cached) &&
+      cached >= 0 && reported !== undefined && cached <= reported
     return {
+      ...(known ? { cachedPromptTokens: cached } : {}),
       content, model: typeof body.model === 'string' ? body.model : model,
       promptTokens: body.usage?.prompt_tokens ?? messages.reduce((n, m) => n + countTokens(m.content), 0),
       completionTokens: body.usage?.completion_tokens ?? countTokens(content),

@@ -45,13 +45,31 @@ export function renderMessages(selected: PlannedItem[], input: string): Message[
   return messages
 }
 
+function prefixBlocks(selected: PlannedItem[]) {
+  const fixed: PlannedItem[] = []
+  const variable: PlannedItem[] = []
+  for (const item of selected) {
+    if (item.position === 'atDepth' || item.reason === 'hardRule' || item.reason === 'always') {
+      fixed.push(item)
+    } else {
+      variable.push(item)
+    }
+  }
+  const blocks = splitMessages(fixed)
+  if (variable.length) blocks.messages.push(...splitMessages(variable).messages)
+  return blocks
+}
+
 /** 聊天接口使用真实的 user/assistant 历史，原文绝不提升成 system 指令。 */
 export function renderChatMessages(
   selected: PlannedItem[],
   input: string,
   turns: readonly Turn[],
+  stablePrefix = false,
 ): Message[] {
-  const { messages, atDepth } = splitMessages(selected)
+  // 仅在显式允许时把易变内容排在常驻块之后。原文角色、atDepth 槽和块内顺序不变。
+  // 前缀按本轮入选项重新构造，删除、改写或切换视角后不会发送旧设定。
+  const { messages, atDepth } = stablePrefix ? prefixBlocks(selected) : splitMessages(selected)
   const byId = new Map(turns.map(turn => [turn.id, turn]))
   const history = atDepth.filter(item => item.source === 'turn')
     .sort((a, b) => byId.get(a.id)!.seq - byId.get(b.id)!.seq)

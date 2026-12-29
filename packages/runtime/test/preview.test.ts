@@ -129,6 +129,7 @@ describe('运行参数及抽取边界', () => {
     s.lore.add({ content: '没有火器', hard: true, forbid: ['枪'] })
     const result = await s.turn('拿出武器')
     expect(result.usage).toEqual({
+      cachedPromptTokens: null, cacheHitRate: null,
       promptTokens: 20, completionTokens: 4, modelCalls: 2, attempts: 3, costUsd: 0.006,
     })
     expect(result.reply).toBe('剑')

@@ -15,6 +15,11 @@ export class SessionStore {
 
   constructor(private readonly db: DatabaseSync, private readonly sessionId: number) {}
 
+  /** 只在 read 之后使用。未提交的事务不参与预览缓存。 */
+  get cacheVersion(): object | undefined {
+    return this.db.isTransaction ? undefined : this.snapshot?.revision
+  }
+
   private revision(): Revision {
     return statement(
       this.db,

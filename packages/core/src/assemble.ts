@@ -173,8 +173,8 @@ function planVisible(visible: VisibleState, input: string, options: AssembleOpti
     selected,
     dropped,
     usage,
-    messages: options.historyMode === 'chat'
-      ? renderChatMessages(selected, input, visible.turns)
+    messages: options.historyMode === 'chat' || options.historyMode === 'prefix'
+      ? renderChatMessages(selected, input, visible.turns, options.historyMode === 'prefix')
       : renderMessages(selected, input),
   }
 }
@@ -218,10 +218,10 @@ function makeSignature(visible: VisibleState) {
   }
 }
 
-function copyForInput(plan: ContextPlan, input: string): ContextPlan {
+function copyForInput(plan: ContextPlan, input?: string): ContextPlan {
   // 每个调用者可以自由修改自己的计划。不要共享任何可变叶子。
   const messages = plan.messages.map(message => ({ ...message }))
-  messages[messages.length - 1] = { role: 'user', content: input }
+  if (input !== undefined) messages[messages.length - 1] = { role: 'user', content: input }
   const { hardRules, recent, memory, summary, lore } = plan.usage
   return {
     ...plan,
@@ -233,6 +233,11 @@ function copyForInput(plan: ContextPlan, input: string): ContextPlan {
     },
     messages,
   }
+}
+
+/** 复制上下文计划，保留无穷预算和所有可变叶子的独立性。 */
+export function cloneContextPlan(plan: ContextPlan): ContextPlan {
+  return copyForInput(plan)
 }
 
 /** 比较同一剧情节点下的多个选项，顺序与输入一致，不复用任何生成结果。 */

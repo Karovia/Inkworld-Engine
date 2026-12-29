@@ -48,6 +48,16 @@ export interface Page<T> {
   pageSize: number
 }
 
+export function pagination(filter: { page?: number; pageSize?: number }) {
+  const page = filter.page ?? 1
+  const pageSize = filter.pageSize ?? 50
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger((page - 1) * pageSize)) {
+    throw new InkWorldError('page 和 pageSize 需要正整数，偏移量不能超过安全整数范围。', 'INVALID_PAGE')
+  }
+  return { page, pageSize }
+}
+
 /** 超长值存摘要加哈希，防极端情况撑爆存档 */
 function serializeValue(value: unknown): string | null {
   if (value === null || value === undefined) return null
@@ -133,8 +143,7 @@ export function listChanges(
   sessionId: number,
   filter: ChangeFilter,
 ): Page<MemoryChange> {
-  const page = filter.page ?? 1
-  const pageSize = filter.pageSize ?? 50
+  const { page, pageSize } = pagination(filter)
 
   const clauses = ['session_id = ?']
   const values: SQLInputValue[] = [sessionId]

@@ -4,7 +4,7 @@ import { decodeLogPayload } from './payload.js'
 import { stripHeavyFields, type LogLevel } from './levels.js'
 // Page<T> 由 T11 的 storage/changes.ts 定义并导出，不在此重复定义 ——
 // 两个结构相同但独立演化的同名类型迟早会分叉
-import type { Page } from '../storage/changes.js'
+import { pagination, type Page } from '../storage/changes.js'
 
 export const EVENT_TYPES = [
   'turn_started',
@@ -96,8 +96,7 @@ export class Logger {
   }
 
   query(filter: EventFilter): Page<LogEvent> {
-    const page = filter.page ?? 1
-    const pageSize = filter.pageSize ?? 50
+    const { page, pageSize } = pagination(filter)
     const clauses = ['session_id = ?']
     const values: SQLInputValue[] = [this.options.sessionId]
 

@@ -1,11 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { rmSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { runSyntheticSession } from '../src/synthetic.js'
 import { GOLDEN_CASES } from '../src/golden.js'
 import { measureQuality } from '../src/metrics.js'
 
+async function run(options: Parameters<typeof runSyntheticSession>[0]) {
+  const result = await runSyntheticSession(options)
+  onTestFinished(() => {
+    result.db.close()
+    rmSync(dirname(result.path), { recursive: true, force: true })
+  })
+  return result
+}
+
 describe('500 轮合成会话（验收条款 3-6）', () => {
   it('四项质量指标全部达标', async () => {
-    const { db, sessionId } = await runSyntheticSession({
+    const { db, sessionId } = await run({
       turns: 500,
       entityCount: 8,
       seed: 20260820,
@@ -20,7 +31,7 @@ describe('500 轮合成会话（验收条款 3-6）', () => {
   }, 120_000)
 
   it('期间确实触发了多次压缩与至少一次分层合并', async () => {
-    const { db, sessionId } = await runSyntheticSession({
+    const { db, sessionId } = await run({
       turns: 500,
       entityCount: 8,
       seed: 20260820,
@@ -35,8 +46,8 @@ describe('500 轮合成会话（验收条款 3-6）', () => {
   }, 120_000)
 
   it('相同种子跑两遍结果一致（可重跑）', async () => {
-    const first = await runSyntheticSession({ turns: 60, entityCount: 4, seed: 7 })
-    const second = await runSyntheticSession({ turns: 60, entityCount: 4, seed: 7 })
+    const first = await run({ turns: 60, entityCount: 4, seed: 7 })
+    const second = await run({ turns: 60, entityCount: 4, seed: 7 })
 
     const factsOf = (run: typeof first): string[] =>
       (

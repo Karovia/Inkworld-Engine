@@ -183,3 +183,19 @@ describe('抽取纠错保护', () => {
       .toMatchObject({ detail: { sourceTurn: 9999 } })
   })
 })
+
+it('时间线按两端实体、起止句过滤，同句多事件稳定分页', async () => {
+  const s = await open()
+  const a = s.entities.add({ name: '甲', kind: 'person' })
+  const b = s.entities.add({ name: '乙', kind: 'person' })
+  s.facts.add({ entityId: a, content: '旁支', validFrom: 4 })
+  s.facts.add({ entityId: b, content: '旧伤', validFrom: 1, validUntil: 4 })
+  s.relations.add({ fromEntityId: a, toEntityId: b, content: '承诺', kind: 'owes', validFrom: 4, validUntil: 7 })
+  const filter = { entityId: b, from: 4, to: 4, pageSize: 1 }
+  expect(s.timeline(filter)).toMatchObject({ total: 2, items: [{ atSeq: 4, kind: 'factSuperseded' }] })
+  expect(s.timeline({ ...filter, page: 2 }).items[0]).toMatchObject({ kind: 'relationAdded', content: '承诺' })
+  expect(s.timeline({ ...filter, page: 3 })).toMatchObject({ total: 2, items: [] })
+  expect(() => s.turns.range({ page: 0 })).toThrow('page')
+  expect(() => s.log.changes({ pageSize: -1 })).toThrow('pageSize')
+  expect(() => s.log.query({ page: 1.5 })).toThrow('page')
+})

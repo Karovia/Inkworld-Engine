@@ -8,7 +8,7 @@ export interface GoldenCase {
   name: string
   atSeq: number
   input: string
-  mustRecall: { source: 'fact' | 'relation' | 'lore' | 'entity'; content: string }[]
+  mustRecall: { source: 'fact' | 'relation' | 'lore' | 'entity'; content: string; matchedKey?: string }[]
 }
 
 export const GOLDEN_CASES: GoldenCase[] = [
@@ -42,6 +42,9 @@ export const GOLDEN_CASES: GoldenCase[] = [
     name: '实体别名触发：提到别名召回相关事实',
     atSeq: 450,
     input: '第1号旅人在吗',
-    mustRecall: [{ source: 'entity', content: '红发，左手有旧伤，总在码头出现' }],
+    mustRecall: [
+      { source: 'entity', content: '红发，左手有旧伤，总在码头出现' },
+      { source: 'fact', content: '状态1：', matchedKey: '第1号' },
+    ],
   },
 ]

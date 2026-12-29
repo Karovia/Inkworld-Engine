@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "type": "module",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "main": "./src/index.ts",
   "dependencies": {
     "@inkworld/core": "workspace:*",

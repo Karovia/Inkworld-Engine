@@ -6,7 +6,7 @@
 
 - 在仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，再运行 `node --experimental-strip-types skill/examples/08-角色视角与预览.ts`。
 - 在下载的 SDK 套件中执行 `npm install`，再执行 `npm start`。这一步使用 EchoProvider，不会请求外部模型。
-- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.1.0.tgz ./inkworld-runtime-0.1.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
+- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.2.0.tgz ./inkworld-runtime-0.2.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
 
 ## 从预览到真模型
 
@@ -39,3 +39,5 @@
 | 抽取失败 | 查看 warning 和 sourceTurn。原文已保存，下一轮会继续尝试压缩。无依据的事实会被停用。 |
 | 需要纠错 | 查 facts.history 或 log.changes。log.revert 只支持最后一次文本更新。存在后续写入或原值被截断时会拒绝撤销。 |
 | SESSION_CONFLICT | 另一个写入先完成了。重新预览，在新进度上决定是否重试。 |
+
+引擎与本技能采用 [MIT + NO CLAUDE 许可协议（MITNC-1.0）](../LICENSE)。再分发时请一并保留许可声明。

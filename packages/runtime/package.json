@@ -1,6 +1,6 @@
 {
   "name": "@inkworld/runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "engines": {
@@ -19,7 +19,7 @@
   },
   "types": "./dist/index.d.ts",
   "description": "SQLite-backed role-playing memory SDK with inspectable context plans.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "files": [
     "dist"
   ],

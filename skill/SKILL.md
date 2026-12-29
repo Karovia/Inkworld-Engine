@@ -1,5 +1,6 @@
 ---
 name: inkworld-engine
+license: MITNC-1.0 (see LICENSE)
 description: Integrate or debug InkWorld memory, context planning, character viewpoints and SQLite saves in Node.js narrative games. 用于在角色扮演、互动小说和多角色对话中接入 InkWorld 引擎及排查记忆召回。
 ---
 
@@ -12,7 +13,7 @@ Find the host's Node server or desktop process, model adapter and save lifecycle
 ## Connect the SDK
 
 - In the engine checkout run `pnpm install --frozen-lockfile` and `pnpm build`. Use `pnpm pack:sdk` to produce two local packages and this skill in `build/sdk/`.
-- In another application use the project's package manager to install **both** local tarballs from the kit together. For npm use `npm install ./inkworld-core-0.1.0.tgz ./inkworld-runtime-0.1.0.tgz` with paths adjusted to the kit. The package names alone do not imply registry publication.
+- In another application use the project's package manager to install **both** local tarballs from the kit together. For npm use `npm install ./inkworld-core-0.2.0.tgz ./inkworld-runtime-0.2.0.tgz` with paths adjusted to the kit. The package names alone do not imply registry publication.
 - For a standalone check, run `npm install` and `npm start` in the unpacked kit. [Example 08](examples/08-角色视角与预览.ts) asserts that subjective memory stays with the intended character. The examples import the installed SDK, so run them from the engine checkout, the kit, or a copy inside the host project.
 
 ## Build the first interaction
@@ -73,3 +74,5 @@ Reserve `ReplayCache` for explicitly repeatable work such as testing a story bra
 - `turn` queues on one session. Re-read after `SESSION_CONFLICT`. A canceled generation leaves the dialogue uncommitted. A failure during extraction after commitment preserves the reply and records a warning. Avoid resending that turn.
 - For real adapters, test a small token budget that forces extraction. Return the requested coverage and source ids. Fact quotes must occur in the supplied turns. Bad quotes are quarantined. Merges receive `sourceSummaries`.
 - Verify save, close and reopen on a temporary file. Request full logging only when needed. Summary logs still contain dialogue and selected memory. Keep private saves and credentials out of commits and issues.
+
+[MIT + NO CLAUDE license (MITNC-1.0)](LICENSE) applies to the InkWorld SDK and this skill. Retain the notice when redistributing them.

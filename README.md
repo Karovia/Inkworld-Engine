@@ -113,4 +113,8 @@ pnpm benchmark       # 默认三次 500 轮离线实验
 pnpm pack:sdk        # 构建可移植的本地套件
 ```
 
-[初始设计](InkWorld_PRD.md) · [历史实施计划](docs/superpowers/) · [MIT 许可证](LICENSE)
+[初始设计](InkWorld_PRD.md) · [历史实施计划](docs/superpowers/) · [MIT + NO CLAUDE](LICENSE)
+
+## 许可
+
+从 SDK 0.2.0 起，InkWorld 引擎及集成 Skill 按 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 提供源码。第 2 条排除 Anthropic 及条款中定义的相关方。独立用户为自身目的选择工具的范围见第 2(c) 条。此前按 MIT 分发的副本保留原许可，第三方依赖适用各自的许可。

@@ -33,7 +33,7 @@ function run(script: string, live = false) {
 }
 
 describe('匿名在线试验的网络边界', () => {
-  it.each(['online', 'replay', 'stages', 'coalesce'])('%s 目标不在匿名目录时不发提示词也不换模型', script => {
+  it.each(['online', 'replay', 'stages', 'coalesce', 'fork'])('%s 目标不在匿名目录时不发提示词也不换模型', script => {
     const result = run(script, true)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('No anonymous model available. No prompt sent.')
@@ -46,6 +46,19 @@ describe('匿名在线试验的网络边界', () => {
       live: false, attempts: 1,
       concurrent: { size: 8, stats: { waits: 7, hits: 7, pending: 0 } },
       warm: { source: 'replay', calls: 0, rows: 2 },
+    })
+  }, 20_000)
+
+  it('分岔试验默认不联网，先复用旧文，再复用整条路径', () => {
+    const result = run('fork')
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      live: false, extraction: { hits: 2 }, replay: { hits: 1 },
+      samples: [
+        { name: 'left',   requests: 2, reply: '东港', extractionSource: 'provider' },
+        { name: 'right',  requests: 1, reply: '西城', extractionSource: 'cache' },
+        { name: 'repeat', requests: 0, reply: '东港', extractionSource: 'cache' },
+      ],
     })
   }, 20_000)
 })

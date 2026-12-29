@@ -34,7 +34,7 @@ cpSync(join(root, 'skill'), join(folder, 'inkworld-engine'), { recursive: true }
 const guide = readFileSync(join(root, 'docs/starter.md'), 'utf8')
 writeFileSync(join(folder, 'README.md'), guide.replaceAll('](../skill/', '](inkworld-engine/').replaceAll('](../LICENSE)', '](LICENSE)'))
 cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'))
-for (const name of ['anonymous-model.mjs', 'benchmark-coalesce.mjs']) {
+for (const name of ['anonymous-model.mjs', 'benchmark-coalesce.mjs', 'benchmark-fork.mjs']) {
   cpSync(join(root, 'scripts', name), join(folder, name))
 }
 writeFileSync(join(folder, 'package.json'), JSON.stringify({
@@ -43,6 +43,7 @@ writeFileSync(join(folder, 'package.json'), JSON.stringify({
   scripts: {
     start: 'node --experimental-strip-types inkworld-engine/examples/08-角色视角与预览.ts',
     'check:branches': 'node benchmark-coalesce.mjs',
+    'check:fork': 'node benchmark-fork.mjs',
   },
 }, null, 2) + '\n')
 console.log('SDK ready in build/sdk. Run npm install, then npm start inside the kit.')

@@ -1,11 +1,9 @@
 import {
-  BUDGET_BUCKETS,
   type BucketUsage,
   type BudgetBucket,
   type BudgetConfig,
   type DroppedItem,
   type PlannedItem,
-  type ShareableBucket,
 } from './types/index.js'
 
 /** 尚未定夺的候选，形状与入选项一致 */
@@ -19,11 +17,6 @@ export interface AllocationResult {
 
 function isMandatory(candidate: Candidate): boolean {
   return candidate.bucket === 'hardRules' || candidate.reason === 'always'
-}
-
-function bucketLimit(bucket: BudgetBucket, budget: BudgetConfig): number {
-  if (bucket === 'hardRules') return Number.POSITIVE_INFINITY
-  return Math.floor(budget.total * budget.shares[bucket as ShareableBucket])
 }
 
 function toDropped(candidate: Candidate): DroppedItem {
@@ -40,9 +33,14 @@ export function allocateBudget(
   candidates: Candidate[],
   budget: BudgetConfig,
 ): AllocationResult {
-  const usage = Object.fromEntries(
-    BUDGET_BUCKETS.map((bucket) => [bucket, { limit: bucketLimit(bucket, budget), used: 0 }]),
-  ) as Record<BudgetBucket, BucketUsage>
+  const { total, shares } = budget
+  const usage = {
+    hardRules: { limit: Number.POSITIVE_INFINITY, used: 0 },
+    recent: { limit: Math.floor(total * shares.recent), used: 0 },
+    memory: { limit: Math.floor(total * shares.memory), used: 0 },
+    summary: { limit: Math.floor(total * shares.summary), used: 0 },
+    lore: { limit: Math.floor(total * shares.lore), used: 0 },
+  }
 
   const selected: PlannedItem[] = []
   const overflow: Candidate[] = []

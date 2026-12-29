@@ -1,7 +1,7 @@
 import { allocateBudget, type Candidate } from './budget.js'
 import { renderChatMessages, renderMessages } from './messages.js'
 import { countTokens } from './tokens.js'
-import { scanTriggers } from './trigger.js'
+import { TriggerMatcher } from './trigger.js'
 import { filterVisible, type VisibleState } from './visibility.js'
 import type {
   BudgetConfig,
@@ -31,18 +31,16 @@ function collectCandidates(
   input: string,
   options: AssembleOptions,
 ): Candidate[] {
-  const entityById = new Map(visible.entities.map((entity) => [entity.id, entity]))
+  const entityById = new Map<number, Entity>()
   const candidates: Candidate[] = []
 
   // 第 2、3 步：常驻条目直接入池，其他条目按来源隔离匹配（不同表可以同 id）。
-  const hits = { lore: new Map<number, string[]>(), fact: new Map<number, string[]>(),
-    relation: new Map<number, string[]>() }
-  for (const hit of scanTriggers(visible, {
+  const matcher = new TriggerMatcher(visible, {
     atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
-  })) hits[hit.source].set(hit.id, hit.matchedKeys)
+  })
 
   for (const entry of visible.lore) {
-    const matchedKeys = hits.lore.get(entry.id)
+    const matchedKeys = entry.hard || entry.always ? undefined : matcher.match(entry.keys)
     if (!entry.hard && !entry.always && !matchedKeys) continue
     candidates.push({
       source: 'lore',
@@ -60,6 +58,7 @@ function collectCandidates(
   }
 
   for (const entity of visible.entities) {
+    entityById.set(entity.id, entity)
     if (!entity.pinned || entity.description === null) continue
     candidates.push({
       source: 'entity',
@@ -77,7 +76,7 @@ function collectCandidates(
   }
 
   for (const fact of visible.facts) {
-    const matchedKeys = hits.fact.get(fact.id)
+    const matchedKeys = fact.always ? undefined : matcher.match(fact.keys, fact.entityId)
     if (!fact.always && !matchedKeys) continue
     candidates.push({
       source: 'fact',
@@ -95,7 +94,8 @@ function collectCandidates(
   }
 
   for (const relation of visible.relations) {
-    const matchedKeys = hits.relation.get(relation.id)
+    const matchedKeys = relation.always ? undefined
+      : matcher.match(relation.keys, relation.fromEntityId, relation.toEntityId)
     if (!relation.always && !matchedKeys) continue
     candidates.push({
       source: 'relation',

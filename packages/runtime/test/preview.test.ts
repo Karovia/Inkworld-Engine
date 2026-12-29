@@ -153,3 +153,33 @@ describe('运行参数及抽取边界', () => {
     expect(s.export().summaries[0]?.coversFromSeq).toBe(1)
   })
 })
+
+describe('抽取纠错保护', () => {
+  it('不能用另一个实体的观察覆盖旧事实', async () => {
+    const provider = new EchoProvider({ supersedesFactId: 1 })
+    const s = await open({ provider, budget: { total: 1, shares: DEFAULT_BUDGET.shares } })
+    const id = s.entities.add({ name: '守卫', kind: 'person' })
+    s.facts.add({ entityId: id, content: '仍然值勤' })
+    await s.turn('另一个人受伤')
+    expect(s.facts.get(1).validUntil).toBeNull()
+    expect(s.export().entities).toHaveLength(1)
+    expect(s.export().facts).toHaveLength(1)
+    expect(s.export().summaries).toEqual([])
+    expect(s.log.query({ type: 'warning' }).total).toBe(1)
+  })
+
+  it('不存在的原文轮次不会成为悬空引用，警告保留错误句号', async () => {
+    const provider = new EchoProvider()
+    const original = provider.summarizeAndExtract.bind(provider)
+    vi.spyOn(provider, 'summarizeAndExtract').mockImplementation(async request => {
+      const result = await original(request)
+      result.facts[0]!.sourceTurn = 9999
+      return result
+    })
+    const s = await open({ provider, budget: { total: 1, shares: DEFAULT_BUDGET.shares } })
+    await s.turn('走')
+    expect(s.facts.get(1)).toMatchObject({ sourceTurn: null, enabled: false, confidence: 'low' })
+    expect(s.log.query({ type: 'warning' }).items[0]?.payload)
+      .toMatchObject({ detail: { sourceTurn: 9999 } })
+  })
+})

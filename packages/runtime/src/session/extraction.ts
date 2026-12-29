@@ -41,7 +41,7 @@ function reject(reason: string): never {
 }
 
 const positiveId = (value: number) => Number.isSafeInteger(value) && value > 0
-const nonempty = (value: string) => typeof value === 'string' && value.trim().length > 0
+const nonempty = (value: string) => typeof value === 'string' && !value.includes('\0') && value.trim().length > 0
 
 /** provider 是外部边界。禁止通过虚报覆盖范围让后续压缩永久跳过原文。 */
 export function validateExtraction(result: Extraction, request: ExtractionRequest): void {
@@ -59,9 +59,9 @@ export function validateExtraction(result: Extraction, request: ExtractionReques
   if (!Array.isArray(facts) || !Array.isArray(relations)) reject('facts 和 relations 必须是数组')
   for (const entry of [...facts, ...relations]) {
     if (!nonempty(entry.content) || !Array.isArray(entry.keys) ||
-        !entry.keys.every(key => typeof key === 'string') ||
+        !entry.keys.every(nonempty) ||
         (entry.believedByName !== null && !nonempty(entry.believedByName)) ||
-        !positiveId(entry.sourceTurn) || typeof entry.sourceQuote !== 'string') {
+        !positiveId(entry.sourceTurn) || typeof entry.sourceQuote !== 'string' || entry.sourceQuote.includes('\0')) {
       reject('记忆内容、关键词、视角或引用格式错误')
     }
   }
@@ -115,8 +115,9 @@ export function persistExtraction(
         }
         if (change.op === 'quarantineFact') {
           logger.warn(atSeq, '抽取被隔离：引用在原文中找不到', {
-            content: fact.content, sourceQuote: fact.sourceQuote,
+            content: fact.content, sourceQuote: fact.sourceQuote, sourceTurn: fact.sourceTurn,
           })
+          if (!request.turns.some(turn => turn.seq === fact.sourceTurn)) fact.sourceTurn = null
         }
         const id = insertFact(context, fact)
         resolved.set(change.tempId, id)
@@ -138,6 +139,11 @@ export function persistExtraction(
         const prior = state.facts.find(fact => fact.id === change.factId)
         const supersededBy = resolved.get(change.supersededByTempId)
         if (!prior || supersededBy === undefined) reject('事实取代目标未解析')
+        const next = state.facts.find(fact => fact.id === supersededBy)
+        if (!next || prior.validUntil !== null || prior.entityId !== next.entityId ||
+            prior.believedBy !== next.believedBy || prior.validFrom > atSeq) {
+          reject('不可跨实体、跨视角或重复取代事实')
+        }
         const patch = { validUntil: change.validUntil, supersededBy }
         updateFact(context, change.factId, patch, 'supersede')
         Object.assign(prior, patch)
@@ -148,6 +154,12 @@ export function persistExtraction(
         const prior = state.relations.find(relation => relation.id === change.relationId)
         const supersededBy = resolved.get(change.supersededByTempId)
         if (!prior || supersededBy === undefined) reject('关系取代目标未解析')
+        const next = state.relations.find(relation => relation.id === supersededBy)
+        if (!next || prior.validUntil !== null || prior.fromEntityId !== next.fromEntityId ||
+            prior.toEntityId !== next.toEntityId || prior.believedBy !== next.believedBy ||
+            prior.validFrom > atSeq) {
+          reject('不可跨关系端点、跨视角或重复取代关系')
+        }
         const patch = { validUntil: change.validUntil, supersededBy }
         updateRelation(context, change.relationId, patch, 'supersede')
         Object.assign(prior, patch)

@@ -11,25 +11,31 @@ function renderContent(item: PlannedItem): string {
   return `${item.believedByName}认为：${item.content}`
 }
 
-function sortByOrder(items: PlannedItem[]): PlannedItem[] {
-  return [...items].sort((left, right) => left.order - right.order)
+function byOrder(left: PlannedItem, right: PlannedItem): number {
+  return left.order - right.order
+}
+
+function splitMessages(selected: PlannedItem[]) {
+  const blocks: Record<InjectPosition, PlannedItem[]> = {
+    systemTop: [], afterCharacter: [], beforeSummary: [], atDepth: [],
+  }
+  for (const item of selected) blocks[item.position].push(item)
+  const messages: Message[] = []
+  for (const position of SYSTEM_ORDER) {
+    const block = blocks[position]
+    if (block.length === 0) continue
+    block.sort(byOrder)
+    messages.push({ role: 'system', content: block.map(renderContent).join('\n') })
+  }
+  return { messages, atDepth: blocks.atDepth }
 }
 
 export function renderMessages(selected: PlannedItem[], input: string): Message[] {
-  const messages: Message[] = []
-
-  for (const position of SYSTEM_ORDER) {
-    const block = sortByOrder(selected.filter((item) => item.position === position))
-    if (block.length === 0) continue
-    messages.push({ role: 'system', content: block.map(renderContent).join('\n') })
-  }
-
+  const { messages, atDepth } = splitMessages(selected)
   messages.push({ role: 'user', content: input })
 
-  // atDepth：按 depth 降序插入，depth 越小越靠后（越贴近当前输入）
-  const atDepth = [...selected.filter((item) => item.position === 'atDepth')].sort(
-    (left, right) => (right.depth ?? 0) - (left.depth ?? 0),
-  )
+  // 兼容旧存档的 depth 排列
+  atDepth.sort((left, right) => (right.depth ?? 0) - (left.depth ?? 0))
   for (const item of atDepth) {
     const depth = Math.max(1, item.depth ?? 1)
     const insertAt = Math.max(0, messages.length - depth)
@@ -45,15 +51,11 @@ export function renderChatMessages(
   input: string,
   turns: readonly Turn[],
 ): Message[] {
-  const messages: Message[] = []
-  for (const position of SYSTEM_ORDER) {
-    const block = sortByOrder(selected.filter(item => item.position === position))
-    if (block.length) messages.push({ role: 'system', content: block.map(renderContent).join('\n') })
-  }
+  const { messages, atDepth } = splitMessages(selected)
   const byId = new Map(turns.map(turn => [turn.id, turn]))
-  const history = selected.filter(item => item.source === 'turn')
+  const history = atDepth.filter(item => item.source === 'turn')
     .sort((a, b) => byId.get(a.id)!.seq - byId.get(b.id)!.seq)
-  const injections = sortByOrder(selected.filter(item => item.position === 'atDepth' && item.source !== 'turn'))
+  const injections = atDepth.filter(item => item.source !== 'turn').sort(byOrder)
   const slots = new Map<number, PlannedItem[]>()
   for (const item of injections) {
     const slot = Math.max(0, history.length + 1 - Math.max(1, item.depth ?? 1))

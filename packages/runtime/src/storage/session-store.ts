@@ -3,10 +3,7 @@ import { InkWorldError, type SessionState } from '@inkworld/core'
 import { loadSessionState } from './turns.js'
 import { statement, transaction } from './sqlite.js'
 
-interface Revision {
-  local: number
-  external: number
-}
+type Revision = { local: number; external: number }
 
 /**
  * 每条连接最多持有一份快照。total_changes 观测同连接的 SDK / 直接 SQL 写入，
@@ -19,9 +16,10 @@ export class SessionStore {
   constructor(private readonly db: DatabaseSync, private readonly sessionId: number) {}
 
   private revision(): Revision {
-    return statement(this.db,
+    return statement(
+      this.db,
       'SELECT total_changes() AS local, data_version AS external FROM pragma_data_version',
-    ).get() as unknown as Revision
+    ).get() as Revision
   }
 
   private unchanged(): boolean {

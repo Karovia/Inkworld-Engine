@@ -16,6 +16,12 @@
 4. 调用 turn 后先看 violations。超过重生成次数时，回复已入库，是否展示由宿主决定。result.seq 是叙述者句号，用 inspect(result.seq - 1) 查本轮上下文。完整日志受保留窗口限制，摘要日志中仍可能含敏感故事文字。
 5. 对话完成后执行 await session.closeWhenIdle()。用 [示例 09](../examples/09-分岔路与撤销.ts) 备份并验证两条剧情可独立继续。运行中的 WAL 存档应使用 backupTo，直接复制主文件可能遗漏刚提交的内容。
 
+## 分支预览和缓存
+
+使用 `session.previewMany([输入一, 输入二], { viewpointEntityId })` 并排查看剧情选择。同一快照下，对相同视角和输入调用 `turn` 可复用计划，每次正式回复仍然请求模型。`session.previewCacheStats()` 提供本地命中量，配置 `previewCacheSize: 0` 即可关闭。
+
+聊天适配器默认以 `prefix` 排列常驻内容，临时触发的设定和摘要随后进入系统消息，显式深度位置和聊天角色保留。需要严格保留原来各块顺序时选 `historyMode: 'chat'`。支持路由键的服务可选配 `promptCacheKey`，避免包含个人信息。通过 `result.usage.cachedPromptTokens` 和 `cacheHitRate` 查询服务端报告，null 表示没有可靠数据。
+
 ## 常见问题
 
 | 现象 | 排查方法 |

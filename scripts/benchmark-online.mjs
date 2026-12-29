@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { ChatCompletionsProvider, InkWorld } from '@inkworld/runtime'
 
-const { values } = parseArgs({ options: { live: { type: 'boolean' } } })
+const { values } = parseArgs({ options: { live: { type: 'boolean' }, routed: { type: 'boolean' } } })
 const live = values.live ?? false
 const endpoint = 'https://text.pollinations.ai/openai'
 const model = 'openai-fast'
@@ -47,13 +47,15 @@ function commonPrefix(a, b) {
 
 let lastEnd = 0
 let retryAfter = 0
-const report = { endpoint, model, live, edition, samples: [] }
+const modes = values.routed ? ['prefix'] : ['chat', 'prefix']
+const report = { endpoint, model, live, edition, routed: !!values.routed, samples: [] }
 const snapshots = []
-for (const historyMode of ['chat', 'prefix']) {
+for (const historyMode of modes) {
   let servedBy
   let tier
   const provider = new ChatCompletionsProvider({
     endpoint, model, temperature: 0, maxTokens: 60,
+    ...(values.routed ? { promptCacheKey: 'inkworld-demo-' + edition } : {}),
     fetch: async (url, options) => {
       assert.ok(live)
       const response = await fetch(url, options)
@@ -85,7 +87,7 @@ for (const historyMode of ['chat', 'prefix']) {
       const plan = session.preview(input)
       const lore = plan.selected.filter(item => item.source === 'lore').map(item => item.content)
       assert.equal(lore.length, 3)
-      if (historyMode === 'chat') snapshots.push(lore)
+      if (historyMode === 'chat' || values.routed) snapshots.push(lore)
       else assert.deepEqual(lore, snapshots[i])
       const serialized = JSON.stringify(plan.messages)
       const sample = {
@@ -110,8 +112,9 @@ for (const historyMode of ['chat', 'prefix']) {
         }
         assert.deepEqual(result.plan, plan)
         const { promptTokens, cachedPromptTokens, completionTokens } = result.usage
+        const { reusedForTurns } = session.previewCacheStats()
         Object.assign(sample, {
-          servedBy, tier, reply: result.reply, matched: result.reply.includes(expected),
+          servedBy, tier, reusedForTurns, reply: result.reply, matched: result.reply.includes(expected),
           promptTokens, cachedPromptTokens, completionTokens,
           modelMs: Math.round(result.timings.modelMs),
         })
@@ -122,7 +125,7 @@ for (const historyMode of ['chat', 'prefix']) {
   } finally { await session.closeWhenIdle() }
 }
 if (live) {
-  report.summary = ['chat', 'prefix'].map(historyMode => {
+  report.summary = modes.map(historyMode => {
     const group = report.samples.filter(row => row.historyMode === historyMode)
     const sum = key => group.reduce((n, row) => n + row[key], 0)
     const known = group.every(row => row.cachedPromptTokens !== null)

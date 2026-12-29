@@ -50,6 +50,12 @@ For a persistent story, allocate one file and one session per save. Seed entitie
 | Fork or undo | [09](examples/09-分岔路与撤销.ts) backs up a save and reverts the latest content edit. If `REVERT_UNSAFE` occurs, inspect later changes before making a correction. |
 | Connect a model | [10](examples/10-接入聊天模型.ts) supplies an offline transport. Remove the fake fetch for a real Chat Completions endpoint or implement `complete` and `summarizeAndExtract`. |
 
+## Inspect both caches
+
+Call `session.previewMany(inputs, { viewpointEntityId })` to compare choices at the same point. Passing an unchanged input to `turn` reuses a validated plan. Check `session.previewCacheStats()`, or use `previewCacheSize: 0` to opt out. Replies are always generated.
+
+The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system blocks precede conditional lore and summaries. Explicit depth injections and chat roles stay in place. Choose `'chat'` for original system block order, or `'legacy'` for older adapters. If the service supports it, pass an opaque `promptCacheKey` to the provider. Keep keys scoped to one app and tenant. Read `result.usage.cachedPromptTokens` and `cacheHitRate` from the model service. A null value means the service did not supply usable measurements. Keep local preview hits separate.
+
 ## Verify before handing off
 
 - Assert the expected memory id, `matchedKeys`, and role in a preview. An absent candidate points to keys, visibility or validity. A record in `dropped` points to its priority or bucket. Lower `order` wins. Use `always` sparingly.

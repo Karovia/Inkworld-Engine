@@ -1,0 +1,100 @@
+{
+  "endpoint": "https://text.pollinations.ai/openai",
+  "model": "openai-fast",
+  "live": true,
+  "edition": "dae8f0e3",
+  "routed": true,
+  "samples": [
+    {
+      "historyMode": "prefix",
+      "turn": 1,
+      "input": "东港的通行牌材质是什么？",
+      "expected": "青铜",
+      "priorPrefixChars": 0,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "reusedForTurns": 1,
+      "reply": "青铜",
+      "matched": true,
+      "promptTokens": 1271,
+      "cachedPromptTokens": 0,
+      "completionTokens": 4,
+      "modelMs": 8319
+    },
+    {
+      "historyMode": "prefix",
+      "turn": 2,
+      "input": "古井的地标是什么？",
+      "expected": "塔楼",
+      "priorPrefixChars": 1171,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "reusedForTurns": 2,
+      "reply": "塔楼",
+      "matched": true,
+      "promptTokens": 1294,
+      "cachedPromptTokens": 0,
+      "completionTokens": 4,
+      "modelMs": 8368
+    },
+    {
+      "historyMode": "prefix",
+      "turn": 3,
+      "input": "河湾的区树是什么？",
+      "expected": "槐树",
+      "priorPrefixChars": 1171,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "reusedForTurns": 3,
+      "reply": "槐树",
+      "matched": true,
+      "promptTokens": 1319,
+      "cachedPromptTokens": 0,
+      "completionTokens": 5,
+      "modelMs": 9586
+    },
+    {
+      "historyMode": "prefix",
+      "turn": 4,
+      "input": "花街的特产是什么？",
+      "expected": "丝绸",
+      "priorPrefixChars": 1171,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "reusedForTurns": 4,
+      "reply": "丝绸",
+      "matched": true,
+      "promptTokens": 1342,
+      "cachedPromptTokens": 0,
+      "completionTokens": 5,
+      "modelMs": 7519
+    },
+    {
+      "historyMode": "prefix",
+      "turn": 5,
+      "input": "石林的徽记是哪种鸟类？",
+      "expected": "鹧鸪",
+      "priorPrefixChars": 1171,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "reusedForTurns": 5,
+      "reply": "鹧鸪",
+      "matched": true,
+      "promptTokens": 1373,
+      "cachedPromptTokens": 0,
+      "completionTokens": 5,
+      "modelMs": 6995
+    }
+  ],
+  "summary": [
+    {
+      "historyMode": "prefix",
+      "hits": 5,
+      "turns": 5,
+      "promptTokens": 6599,
+      "cachedPromptTokens": 0,
+      "tokenHitRate": 0,
+      "medianModelMs": 8319
+    }
+  ]
+}

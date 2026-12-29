@@ -183,7 +183,9 @@ export class TurnRunner {
     const contextMs = performance.now() - start
     const journal = new TurnJournal()
     journal.record(playerSeq, 'turn_started', { input })
-    journal.record(playerSeq, 'context_assembled', encodeContext(plan), Math.round(contextMs))
+    if (this.logger.capturesContext) {
+      journal.record(playerSeq, 'context_assembled', encodeContext(plan), Math.round(contextMs))
+    }
     const usage: TurnResult['usage'] = {
       promptTokens: 0, cachedPromptTokens: 0, cacheHitRate: null, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
     }

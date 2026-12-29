@@ -2,7 +2,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { InkWorldError } from '@inkworld/core'
 import { transaction } from './sqlite.js'
 
-export const SCHEMA_VERSION = 2
+// v3 在上下文日志中增加可逆的压缩记录。无需批量重写 v1 或 v2 的历史事件。
+export const SCHEMA_VERSION = 3
 
 /**
  * 全部建表 DDL。约定：
@@ -170,7 +171,7 @@ export function createSchema(db: DatabaseSync): void {
     const existing = db.prepare(
       "SELECT value FROM schema_meta WHERE key = 'schemaVersion'",
     ).get() as { value: string } | undefined
-    if (existing && existing.value !== '1' && existing.value !== String(SCHEMA_VERSION)) {
+    if (existing && !['1', '2', String(SCHEMA_VERSION)].includes(existing.value)) {
       throw new InkWorldError(
         `不支持存档版本 ${existing.value}。当前引擎支持版本 1 至 ${SCHEMA_VERSION}，请检查引擎版本。`,
         'UNSUPPORTED_SCHEMA',

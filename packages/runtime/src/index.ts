@@ -1,3 +1,4 @@
+export type { BackupOptions } from './session/backup.js'
 export { InkWorld, Session } from './session/session.js'
 export type { OpenSessionOptions, PendingTurn, PreviewOptions, TurnCommit, TurnOptions, TurnResult } from './session/session.js'
 export { EchoProvider } from './provider/echo.js'

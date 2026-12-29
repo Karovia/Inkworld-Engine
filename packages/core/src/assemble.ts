@@ -10,6 +10,7 @@ import type {
   HistoryMode,
   PlayMode,
   SessionState,
+  Turn,
 } from './types/index.js'
 
 export interface AssembleOptions {
@@ -138,6 +139,16 @@ function planVisible(
 
   const { selected, dropped, usage } = allocateBudget(candidates, options.budget, history)
 
+  const chat = options.historyMode === 'chat' || options.historyMode === 'prefix'
+  const chatTurns: Turn[] = []
+  if (chat) {
+    // 原文的 order 是它在有序历史中的下标。只为入选部分构造角色表，
+    // 不按稀疏的数据库 id 分配空间，也不假设输入已按 seq 排好。
+    for (const item of selected) {
+      if (item.source === 'turn') chatTurns.push(history.turns[item.order]!)
+    }
+  }
+
   return {
     atSeq: options.atSeq,
     mode: options.mode,
@@ -145,8 +156,8 @@ function planVisible(
     selected,
     dropped,
     usage,
-    messages: options.historyMode === 'chat' || options.historyMode === 'prefix'
-      ? renderChatMessages(selected, input, visible.turns, options.historyMode === 'prefix')
+    messages: chat
+      ? renderChatMessages(selected, input, chatTurns, options.historyMode === 'prefix')
       : renderMessages(selected, input),
   }
 }

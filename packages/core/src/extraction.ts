@@ -159,8 +159,9 @@ export function applyExtraction(
   const factChanges: StateChange[] = []
   const relationChanges: StateChange[] = []
 
-  const knownFactIds = new Set(state.facts.map((fact) => fact.id))
-  const knownRelationIds = new Set(state.relations.map((relation) => relation.id))
+  // 单纯追加不需要扫描已有的事实和关系。需要取代时，各自只建一次索引。
+  let knownFactIds: Set<number> | undefined
+  let knownRelationIds: Set<number> | undefined
 
   extraction.facts.forEach((extracted, index) => {
     const tempId = `fact:${index}`
@@ -183,7 +184,9 @@ export function applyExtraction(
     })
 
     // 抽取器可能记错 id；指向不存在的事实时忽略取代声明，但保留内容
-    if (extracted.supersedesFactId !== null && knownFactIds.has(extracted.supersedesFactId)) {
+    if (extracted.supersedesFactId === null) return
+    knownFactIds ??= new Set(state.facts.map(fact => fact.id))
+    if (knownFactIds.has(extracted.supersedesFactId)) {
       factChanges.push({
         op: 'supersedeFact',
         factId: extracted.supersedesFactId,
@@ -203,10 +206,9 @@ export function applyExtraction(
       relation: draftRelation(extracted, resolver, atSeq),
     })
 
-    if (
-      extracted.supersedesRelationId !== null &&
-      knownRelationIds.has(extracted.supersedesRelationId)
-    ) {
+    if (extracted.supersedesRelationId === null) return
+    knownRelationIds ??= new Set(state.relations.map(relation => relation.id))
+    if (knownRelationIds.has(extracted.supersedesRelationId)) {
       relationChanges.push({
         op: 'supersedeRelation',
         relationId: extracted.supersedesRelationId,

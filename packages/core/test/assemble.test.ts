@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { assemble } from '../src/assemble.js'
+import { renderChatMessages } from '../src/messages.js'
 import { DEFAULT_BUDGET } from '../src/types/index.js'
 import {
   makeEntity,
@@ -189,5 +190,26 @@ describe('世界书按词召回', () => {
   it('铁律即使误配 always=false 仍然强制入选', () => {
     const lore = makeLore({ hard: true, always: false, keys: ['不存在'] })
     expect(assemble(makeState({ lore: [lore] }), '走', options).selected[0]?.reason).toBe('hardRule')
+  })
+})
+
+describe('聊天历史只索引入选原文', () => {
+  it.each(['chat', 'prefix'] as const)('%s 支持乱序输入、稀疏 id 和跳过中间的超长消息', historyMode => {
+    const turns = [
+      makeTurn({ id: 103, seq: 7, role: 'narrator', content: '长篇', tokenCount: 500 }),
+      makeTurn({ id: 72, seq: 8, role: 'narrator', content: '桥已封', tokenCount: 3 }),
+      makeTurn({ id: 42, seq: 20, role: 'player', content: '未来', tokenCount: 1 }),
+      makeTurn({ id: 9, seq: 2, role: 'player', content: '过桥', tokenCount: 2 }),
+    ]
+    const plan = assemble(makeState({ turns }), '绕路', {
+      ...options, historyMode, budget: { ...DEFAULT_BUDGET, total: 9 },
+    })
+    expect(plan.messages).toEqual([
+      { role: 'user', content: '过桥' },
+      { role: 'assistant', content: '桥已封' },
+      { role: 'user', content: '绕路' },
+    ])
+    expect(plan.messages).toEqual(renderChatMessages(plan.selected, '绕路', turns, historyMode === 'prefix'))
+    expect(plan.dropped.map(item => item.id)).toEqual([103])
   })
 })

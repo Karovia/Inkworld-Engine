@@ -69,6 +69,7 @@ Reserve `ReplayCache` for explicitly repeatable work such as testing a story bra
 
 ## Verify before handing off
 
+- Before adding a fact that might already exist, read every relevant page of `session.facts.query` with the same filters. Start at `page: 1` and stop when the record is found or `page * pageSize >= total`. The default page size is 50. Finish the lookup before editing.
 - Assert the expected memory id, `matchedKeys`, and role in a preview. An absent candidate points to keys, visibility or validity. A record in `dropped` points to its priority or bucket. Lower `order` wins. Use `always` sparingly.
 - Check `result.violations` before displaying a reply. At the regeneration limit the engine commits and returns the reply with violations. The host decides what to show.
 - `turn` queues on one session. Re-read after `SESSION_CONFLICT`. A canceled generation leaves the dialogue uncommitted. A failure during extraction after commitment preserves the reply and records a warning. Avoid resending that turn.

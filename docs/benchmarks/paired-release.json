@@ -1,0 +1,124 @@
+{
+  "commits": {
+    "baseline": "9c40a6a3df4461aab439469901b60eccbc27fbbf",
+    "candidate": "654acda4b27319320b7e4607e7c11bdf255dc19c"
+  },
+  "node": "v22.22.3",
+  "cpu": "Apple M1",
+  "platform": "darwin",
+  "turns": 500,
+  "pairs": 5,
+  "samples": [
+    {
+      "pair": 1,
+      "name": "baseline",
+      "elapsedMs": 229015.91675,
+      "initMs": 704.853375,
+      "dbBytes": 47460352,
+      "p50Ms": 453.1486670000013,
+      "p95Ms": 929.3157079999946
+    },
+    {
+      "pair": 1,
+      "name": "candidate",
+      "elapsedMs": 3105.696708,
+      "initMs": 150.287041,
+      "dbBytes": 17977344,
+      "p50Ms": 3.905083500000046,
+      "p95Ms": 13.250250000000051
+    },
+    {
+      "pair": 2,
+      "name": "candidate",
+      "elapsedMs": 2395.1365,
+      "initMs": 120.57825,
+      "dbBytes": 17977344,
+      "p50Ms": 3.361541999999986,
+      "p95Ms": 8.685249999999996
+    },
+    {
+      "pair": 2,
+      "name": "baseline",
+      "elapsedMs": 262364.402667,
+      "initMs": 317.879,
+      "dbBytes": 47460352,
+      "p50Ms": 538.3829164999916,
+      "p95Ms": 1099.903667000006
+    },
+    {
+      "pair": 3,
+      "name": "baseline",
+      "elapsedMs": 180405.306292,
+      "initMs": 307.081833,
+      "dbBytes": 47460352,
+      "p50Ms": 306.8534164999983,
+      "p95Ms": 840.8707500000019
+    },
+    {
+      "pair": 3,
+      "name": "candidate",
+      "elapsedMs": 2124.8066249999997,
+      "initMs": 88.18420799999998,
+      "dbBytes": 17977344,
+      "p50Ms": 3.2628334999999424,
+      "p95Ms": 7.001958000000059
+    },
+    {
+      "pair": 4,
+      "name": "candidate",
+      "elapsedMs": 1951.560875,
+      "initMs": 101.679041,
+      "dbBytes": 17977344,
+      "p50Ms": 2.8835004999999683,
+      "p95Ms": 6.751458000000014
+    },
+    {
+      "pair": 4,
+      "name": "baseline",
+      "elapsedMs": 199968.960625,
+      "initMs": 521.5595,
+      "dbBytes": 47460352,
+      "p50Ms": 292.76139599999806,
+      "p95Ms": 907.56608400002
+    },
+    {
+      "pair": 5,
+      "name": "baseline",
+      "elapsedMs": 209420.640917,
+      "initMs": 308.98408300000006,
+      "dbBytes": 47460352,
+      "p50Ms": 359.85631250000006,
+      "p95Ms": 1015.4198750000214
+    },
+    {
+      "pair": 5,
+      "name": "candidate",
+      "elapsedMs": 2170.88925,
+      "initMs": 107.229292,
+      "dbBytes": 17977344,
+      "p50Ms": 3.1309170000000677,
+      "p95Ms": 6.809916000000044
+    }
+  ],
+  "baselineMs": 209420.640917,
+  "candidateMs": 2170.88925,
+  "speedup": 96.46767605348822,
+  "checks": {
+    "promptsSha256": "57fe30f392dc5cf703497d5afa4a6c5894759dc8d8aa3daa049fcff2a5cb72cc",
+    "auditSha256": "0e230aa81eb262705cdc8b342c04e5d1aa9a628cf259d19a23ef25e06da95b8b",
+    "contexts": 500,
+    "calls": 500,
+    "retained": 10,
+    "facts": 404,
+    "summaries": 490,
+    "auditRows": 14080,
+    "quality": {
+      "unresolvedConflicts": 0,
+      "brokenProvenance": 0,
+      "goldenHitRate": 1,
+      "droppedAlways": 0,
+      "missedCases": []
+    },
+    "sha256": "a2a53fa4ae8c460f0c7cfc33abc30beb6abf9528635f39ef94cd2625be2a426b"
+  }
+}

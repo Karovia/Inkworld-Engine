@@ -26,6 +26,20 @@ In [five alternating pairs](benchmarks/paired-final.json) of deterministic 500-t
 - 核对 500 份真实返回的 `plan.messages`、最终世界状态、关键事件的解码载荷和按字段排序的审计记录。新旧版本的三个 SHA-256 摘要相等。所有进程通过 SQLite 完整性、外键检查和四项质量门槛，未解决冲突、溯源断裂、误删必选项均为 0，黄金召回率 100%。发布候选额外校验了命中的别名以及真实丢弃集合。匹配仅覆盖此固定工作负载。
 - 优化包括增量会话快照、事务内原文和审计写入、部分索引定位待裁剪日志、无损压缩大型丢弃列表、共享别名扫描和精确的 cl100k_base 计数。保留 `synchronous=FULL`。时钟和空闲资源会影响结果，后台负载未做系统级隔离。
 
+### 发布包与长存档复测
+
+[SDK 0.2.0 的单侧复测](benchmarks/release-0.2.0.json)使用 `8e90ea2`，五次 500 轮的中位数为 1.786 秒，各项输出摘要与上表一致。该次只运行了新版，后台负载未隔离，因此不能用另一时段的旧版时间计算倍率。
+
+[负载变化后的五组交替测试](benchmarks/paired-release.json)比较 `9c40a6a` 与 `654acda`，后者包含分页修复，Core 和 Runtime 的源码与 `8ab6f7b` 一致。旧版中位耗时 209.421 秒，新版 2.171 秒，约 **96.5×**。逐组耗时比为 73.7×、109.5×、84.9×、102.5×、96.5×。两组实验的逐轮提示词、世界状态、关键事件及 14,080 条字段审计的校验摘要完全一致。后台任务和 I/O 并未隔离，不能由此保证所有环境达到 100×。
+
+A second [five-pair release test](benchmarks/paired-release.json) on the same computer measured **209.421 s → 2.171 s (96.5×)**, with identical checksums. Both runs used the same Core and Runtime sources. Background load varied. Neither benchmark establishes a minimum speedup or measures remote inference.
+
+[2,000 轮长存档](benchmarks/long-session-2000.json)使用 `63fc7e8`，两次独立运行分别为 14.677 秒与 17.798 秒。每次产生 4,000 行对话、1,642 条事实、1,990 条摘要和 56,726 条字段审计。两次提示词、审计、最终状态和关键事件的校验摘要一致，数据库完整性、外键与四项质量检查均通过。这组没有旧版对照。
+
+首次把合成测试延长到 2,000 轮时发现 37 条未解决冲突。测试程序每 40 轮写入一次新观察，只在第一页 50 条事实中查找旧值。现在按页查找到目标或记录末尾，再写入新值并关联旧值。[回归用例](../packages/harness/test/long-session.test.ts)验证第二页上的旧值、失效时刻及替代关系。质量门槛保持不变。
+
+Two independent 2,000-turn sessions produced matching prompt, audit and state digests. Both passed SQLite integrity, foreign-key and memory quality checks. The harness now follows every page when looking for the synthetic fact to supersede. There is no 2,000-turn baseline.
+
 ## 分解测试
 
 | 工作负载 | 对照 | 优化 | 结果 |
@@ -103,6 +117,10 @@ In one free online trial, `committed` returned the saved reply after 6.683 s. Th
 - [增加明确的摘录指令并校验](benchmarks/replay-verified.json)后，三个首次回答分别为铁匠、王子、画师，符合预期。三个副本复用对应回答，生成调用从六次降到三次。三次首次回合中位耗时 7,509.50 毫秒，三次重放中位耗时 1.19 毫秒。服务端对首次请求上报的缓存 token 为 0。重放没有请求服务，计数为 `null`。
 - 两组指令不同，不能把回答质量的变化归因于缓存。脚本里的 `accept` 根据剧情已知身份检查两字答案。实际工程可检查固定任务的响应格式或许可的动作。校验失败时不会复用，首次回答仍需由应用审核。命中率取决于同一分支出现的频率。三组数据无法预测连续新剧情的命中率。
 
+[从公开发布页下载 SDK 0.2.0 后复测](benchmarks/sdk-replay-verified.json)。在独立目录安装两个本地包，使用相同的校验脚本和全新的虚构名册编号。视角变化与编辑记忆正确触发了新请求，三个首次回合中位耗时 6,672.60 毫秒，三次对应重放中位耗时 2.28 毫秒。六次结果均符合固定预期，服务只收到三次请求。在线首次请求上报 0 个缓存 token。重放耗时包含本地存档写入。
+
+The release kit was also tested from a clean installation with the free online endpoint. Three initial requests took a median of 6.67 seconds. Three validated replays took a median of 2.28 milliseconds with no generation requests. These measurements apply only to the identical saved branches.
+
 The optional replay cache stores complete replies in process memory, limited by entry count, lifetime and byte size. Exact branch replay skipped three generation requests in the validated run. Two wrong answers were also reusable in an earlier unvalidated run. The second run used a clearer question and an explicit output check. Neither test measures faster generation of new text.
 
 ## Reproduce · 复现
@@ -118,6 +136,7 @@ pnpm --dir ../inkworld-reference build
 
 node scripts/benchmark.mjs --root ../inkworld-reference --runs 5 > before.json
 node scripts/benchmark.mjs --runs 5 > after.json
+node scripts/benchmark.mjs --turns 2000 --runs 2 > long-session.json
 node -e "const a=require('./before.json'),b=require('./after.json'); require('node:assert/strict').deepEqual(a.checks,b.checks); console.log(a.medianMs/b.medianMs)"
 
 node scripts/benchmark-context.mjs --root ../inkworld-reference

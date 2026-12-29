@@ -59,3 +59,23 @@ describe('500 轮合成会话（验收条款 3-6）', () => {
     expect(factsOf(first)).toEqual(factsOf(second))
   }, 120_000)
 })
+
+describe('合成会话的冲突链', () => {
+  it('当前值落在事实第二页后仍逐条保留四次观察的替代关系', async () => {
+    // 一个实体的抽取结果超过默认分页上限，第二次观察会移到第一页以外。
+    const { db, sessionId } = await run({ turns: 160, entityCount: 1, seed: 20260820 })
+    const rows = db.prepare(`SELECT id, valid_from, valid_until, superseded_by
+      FROM facts WHERE session_id = ? AND content LIKE '心结0：%' ORDER BY id`)
+      .all(sessionId) as { id: number; valid_from: number; valid_until: number | null; superseded_by: number | null }[]
+    expect(rows).toHaveLength(4)
+    const older = db.prepare('SELECT count(*) AS n FROM facts WHERE session_id = ? AND id < ? AND valid_until IS NULL')
+      .get(sessionId, rows[1]!.id) as { n: number }
+    expect(older.n).toBeGreaterThanOrEqual(50)
+    for (const [i, row] of rows.entries()) {
+      expect(row.valid_from).toBe((i + 1) * 80)
+      expect(row.valid_until).toBe(rows[i + 1]?.valid_from ?? null)
+      expect(row.superseded_by).toBe(rows[i + 1]?.id ?? null)
+    }
+    expect(measureQuality(db, sessionId, []).unresolvedConflicts).toBe(0)
+  }, 30_000)
+})

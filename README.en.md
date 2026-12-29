@@ -93,12 +93,13 @@ For reproducible branch tests, create `new ReplayCache(provider, { accept })` pe
 
 ## Performance
 
-On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A [second set of five pairs](docs/benchmarks/paired-release.json) under different load measured **96.5×** with the same checksums. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 
 ## Saves and upgrades
 
+- In long saves, `session.facts.query` returns 50 records per page by default. Start with `page: 1` and keep the filters fixed. Continue until you find the record or `page * pageSize >= total`. Finish reading before writing so pages do not shift.
 - Close and back up old saves before upgrading. Opening a v1 file migrates it to v2 in a transaction. File databases use WAL. Use `backupTo` with a fresh path for online copies, since copying the main file alone can miss pending writes.
 - Prefer one live session per save. Re-read state after `SESSION_CONFLICT`. Cancellation during generation leaves the dialogue uncommitted. Extraction failure after commit preserves the reply, so check the log before resending.
 - The Chat Completions adapter uses role-aware history. Existing custom providers keep `legacy` mode by default. Set `historyMode: 'chat'` to opt in. Keyed soft lore now requires a match unless `always` is set.

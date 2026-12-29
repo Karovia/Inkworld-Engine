@@ -93,7 +93,7 @@ For reproducible branch tests, create `new ReplayCache(provider, { accept })` pe
 
 ## Performance
 
-On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A [second set of five pairs](docs/benchmarks/paired-release.json) under different load measured **96.5×** with the same checksums. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 

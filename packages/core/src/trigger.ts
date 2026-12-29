@@ -1,4 +1,3 @@
-import type { Entity } from './types/index.js'
 import type { VisibleState } from './visibility.js'
 
 export interface TriggerOptions {
@@ -9,7 +8,7 @@ export interface TriggerOptions {
 }
 
 export interface TriggerHit {
-  source: 'fact' | 'relation'
+  source: 'fact' | 'relation' | 'lore'
   id: number
   matchedKeys: string[]
 }
@@ -22,26 +21,30 @@ function buildScanText(visible: VisibleState, options: TriggerOptions): string {
   return [...recent, options.currentInput].join('\n')
 }
 
-function mentionTerms(entity: Entity | undefined): string[] {
-  if (entity === undefined) return []
-  return [entity.name, ...entity.aliases]
-}
-
 function matchAll(terms: readonly string[], scanText: string): string[] {
   return terms.filter((term) => term !== '' && scanText.includes(term))
 }
 
 export function scanTriggers(visible: VisibleState, options: TriggerOptions): TriggerHit[] {
   const scanText = buildScanText(visible, options)
-  const entityById = new Map(visible.entities.map((entity) => [entity.id, entity]))
+  // 同一实体可以挂几千条记忆。名字与别名只检查一次。
+  const mentions = new Map<number, string[]>()
+  for (const entity of visible.entities) {
+    const keys = matchAll([entity.name, ...entity.aliases], scanText)
+    if (keys.length > 0) mentions.set(entity.id, keys)
+  }
   const hits: TriggerHit[] = []
+  for (const entry of visible.lore) {
+    if (entry.hard || entry.always) continue
+    const matchedKeys = matchAll(entry.keys, scanText)
+    if (matchedKeys.length > 0) hits.push({ source: 'lore', id: entry.id, matchedKeys })
+  }
 
   for (const fact of visible.facts) {
     if (fact.always) continue
-    const matchedKeys = [
-      ...matchAll(fact.keys, scanText),
-      ...matchAll(mentionTerms(entityById.get(fact.entityId)), scanText),
-    ]
+    const matchedKeys = matchAll(fact.keys, scanText)
+    const mentioned = mentions.get(fact.entityId)
+    if (mentioned) matchedKeys.push(...mentioned)
     if (matchedKeys.length > 0) {
       hits.push({ source: 'fact', id: fact.id, matchedKeys })
     }
@@ -49,11 +52,11 @@ export function scanTriggers(visible: VisibleState, options: TriggerOptions): Tr
 
   for (const relation of visible.relations) {
     if (relation.always) continue
-    const matchedKeys = [
-      ...matchAll(relation.keys, scanText),
-      ...matchAll(mentionTerms(entityById.get(relation.fromEntityId)), scanText),
-      ...matchAll(mentionTerms(entityById.get(relation.toEntityId)), scanText),
-    ]
+    const matchedKeys = matchAll(relation.keys, scanText)
+    const from = mentions.get(relation.fromEntityId)
+    const to = mentions.get(relation.toEntityId)
+    if (from) matchedKeys.push(...from)
+    if (to) matchedKeys.push(...to)
     if (matchedKeys.length > 0) {
       hits.push({ source: 'relation', id: relation.id, matchedKeys })
     }

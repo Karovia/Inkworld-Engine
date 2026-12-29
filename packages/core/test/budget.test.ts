@@ -177,3 +177,11 @@ describe('allocateBudget 的额度让渡', () => {
     expect(result.usage.hardRules.used).toBe(900)
   })
 })
+
+it('常驻条目超出分桶时，其他桶内的可选项不能再突破总额', () => {
+  const mandatory = candidate({ reason: 'always', tokenCount: 900 })
+  const turn = candidate({ bucket: 'recent', reason: 'recent', tokenCount: 200 })
+  const plan = allocateBudget([mandatory, turn], budget)
+  expect(plan.selected).toEqual([mandatory])
+  expect(plan.dropped[0]?.id).toBe(turn.id)
+})

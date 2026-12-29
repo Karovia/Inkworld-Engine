@@ -32,16 +32,24 @@ function collectCandidates(
   const entityById = new Map(visible.entities.map((entity) => [entity.id, entity]))
   const candidates: Candidate[] = []
 
-  // 第 2 步 必选池：铁律 / 常驻设定 / always 的事实关系 / 钉住的实体
+  // 第 2、3 步：常驻条目直接入池，其他条目按来源隔离匹配（不同表可以同 id）。
+  const hits = { lore: new Map<number, string[]>(), fact: new Map<number, string[]>(),
+    relation: new Map<number, string[]>() }
+  for (const hit of scanTriggers(visible, {
+    atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
+  })) hits[hit.source].set(hit.id, hit.matchedKeys)
+
   for (const entry of visible.lore) {
+    const matchedKeys = hits.lore.get(entry.id)
+    if (!entry.hard && !entry.always && !matchedKeys) continue
     candidates.push({
       source: 'lore',
       id: entry.id,
       content: entry.content,
       tokenCount: countTokens(entry.content),
       bucket: entry.hard ? 'hardRules' : 'lore',
-      reason: entry.hard ? 'hardRule' : 'always',
-      matchedKeys: [],
+      reason: entry.hard ? 'hardRule' : entry.always ? 'always' : 'keyword',
+      matchedKeys: matchedKeys ?? [],
       position: entry.position,
       depth: entry.depth,
       order: entry.order,
@@ -66,23 +74,9 @@ function collectCandidates(
     })
   }
 
-  const alwaysFacts = visible.facts.filter((fact) => fact.always)
-  const alwaysRelations = visible.relations.filter((relation) => relation.always)
-
-  // 第 3 步 触发池
-  const hits = scanTriggers(visible, {
-    atSeq: options.atSeq,
-    scanDepth: options.scanDepth,
-    currentInput: input,
-  })
-  const hitByKey = new Map(hits.map((hit) => [`${hit.source}:${hit.id}`, hit.matchedKeys]))
-
-  const triggeredFacts = visible.facts.filter((fact) => hitByKey.has(`fact:${fact.id}`))
-  const triggeredRelations = visible.relations.filter((relation) =>
-    hitByKey.has(`relation:${relation.id}`),
-  )
-
-  for (const fact of [...alwaysFacts, ...triggeredFacts]) {
+  for (const fact of visible.facts) {
+    const matchedKeys = hits.fact.get(fact.id)
+    if (!fact.always && !matchedKeys) continue
     candidates.push({
       source: 'fact',
       id: fact.id,
@@ -90,7 +84,7 @@ function collectCandidates(
       tokenCount: countTokens(fact.content),
       bucket: 'memory',
       reason: fact.always ? 'always' : 'keyword',
-      matchedKeys: hitByKey.get(`fact:${fact.id}`) ?? [],
+      matchedKeys: matchedKeys ?? [],
       position: fact.position,
       depth: fact.depth,
       order: fact.order,
@@ -98,7 +92,9 @@ function collectCandidates(
     })
   }
 
-  for (const relation of [...alwaysRelations, ...triggeredRelations]) {
+  for (const relation of visible.relations) {
+    const matchedKeys = hits.relation.get(relation.id)
+    if (!relation.always && !matchedKeys) continue
     candidates.push({
       source: 'relation',
       id: relation.id,
@@ -106,7 +102,7 @@ function collectCandidates(
       tokenCount: countTokens(relation.content),
       bucket: 'memory',
       reason: relation.always ? 'always' : 'keyword',
-      matchedKeys: hitByKey.get(`relation:${relation.id}`) ?? [],
+      matchedKeys: matchedKeys ?? [],
       position: relation.position,
       depth: relation.depth,
       order: relation.order,

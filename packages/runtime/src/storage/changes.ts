@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { InkWorldError, type ChangeActor } from '@inkworld/core'
+import { statement } from './sqlite.js'
 
 const MAX_RECORDED_LENGTH = 4096
 
@@ -60,26 +61,25 @@ export function recordChange(
   context: WriteContext,
   entry: { table: string; rowId: number; field: string; before: unknown; after: unknown; op: string },
 ): void {
-  context.db
-    .prepare(
-      `INSERT INTO memory_changes
+  statement(
+    context.db,
+    `INSERT INTO memory_changes
          (session_id, turn_seq, event_id, table_name, row_id, field,
           before_value, after_value, op, actor, reason, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-    )
-    .run(
-      context.sessionId,
-      context.turnSeq,
-      context.eventId,
-      entry.table,
-      entry.rowId,
-      entry.field,
-      serializeValue(entry.before),
-      serializeValue(entry.after),
-      entry.op,
-      context.actor,
-      context.reason,
-    )
+  ).run(
+    context.sessionId,
+    context.turnSeq,
+    context.eventId,
+    entry.table,
+    entry.rowId,
+    entry.field,
+    serializeValue(entry.before),
+    serializeValue(entry.after),
+    entry.op,
+    context.actor,
+    context.reason,
+  )
 }
 
 /** 插入时逐字段记录，before 恒为 null */

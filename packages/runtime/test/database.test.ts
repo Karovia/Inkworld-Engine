@@ -84,3 +84,41 @@ describe('openDatabase', () => {
     closeDatabase(db)
   })
 })
+
+describe('版本兼容', () => {
+  it('v1 存档升级保留日志、标记需清理行，重复打开幂等', () => {
+    const path = tempPath('old.db')
+    const old = openDatabase({ path })
+    old.exec(`
+      DROP INDEX idx_events_full;
+      ALTER TABLE log_events DROP COLUMN full_payload;
+      UPDATE schema_meta SET value='1' WHERE key='schemaVersion';
+      INSERT INTO sessions (title, budget_total, budget_shares, scan_depth, summaries_per_level, created_at)
+        VALUES ('旧局', 8000, '{}', 3, 4, '2026-08-20');
+      INSERT INTO log_events (session_id, turn_seq, sequence, type, payload, created_at) VALUES
+        (1,1,1,'model_called','{"prompt":[]}', '2026-08-20'),
+        (1,1,2,'context_assembled','{"messages":[]}', '2026-08-20'),
+        (1,2,1,'model_called','{"promptTokens":2}', '2026-08-20'),
+        (1,2,2,'warning','{"message":"保留"}', '2026-08-20');
+    `)
+    old.close()
+    closeDatabase(openDatabase({ path }))
+    const db = openDatabase({ path })
+    expect(db.prepare('SELECT full_payload AS flag, payload FROM log_events ORDER BY id').all()).toEqual([
+      { flag: 1, payload: '{"prompt":[]}' },
+      { flag: 1, payload: '{"messages":[]}' },
+      { flag: 0, payload: '{"promptTokens":2}' },
+      { flag: 0, payload: '{"message":"保留"}' },
+    ])
+    db.close()
+  })
+
+  it('拒绝未来版本，不会把版本号覆盖成当前版本', () => {
+    const path = tempPath('future.db')
+    const db = openDatabase({ path })
+    db.exec("UPDATE schema_meta SET value='999' WHERE key='schemaVersion'")
+    db.close()
+    expect(() => openDatabase({ path })).toThrowError(/999/)
+    expect(() => openDatabase({ path })).toThrowError(/999/)
+  })
+})

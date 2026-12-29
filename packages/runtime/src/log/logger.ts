@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
+import { statement } from '../storage/sqlite.js'
 import { stripHeavyFields, type LogLevel } from './levels.js'
 // Page<T> 由 T11 的 storage/changes.ts 定义并导出，不在此重复定义 ——
 // 两个结构相同但独立演化的同名类型迟早会分叉
@@ -67,25 +68,18 @@ export class Logger {
     // warning 无论什么档都要记 —— 降级不许静默
     if (this.options.level === 'off' && type !== 'warning') return null
 
-    const stored = this.options.level === 'full' ? payload : stripHeavyFields(type, payload)
-
     try {
-      const { db, sessionId } = this.options
-      const next = db
-        .prepare(
-          `SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence
-             FROM log_events WHERE session_id = ? AND turn_seq = ?`,
-        )
-        .get(sessionId, turnSeq) as { sequence: number }
-
-      db.prepare(
-        `INSERT INTO log_events
-           (session_id, turn_seq, sequence, type, payload, duration_ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
-      ).run(sessionId, turnSeq, next.sequence, type, JSON.stringify(stored), durationMs ?? null)
-
-      const { id } = db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
-      return id
+      const { db, sessionId, level } = this.options
+      const stored = level === 'full' ? payload : stripHeavyFields(type, payload)
+      const full = level === 'full' && (type === 'context_assembled' || type === 'model_called')
+      const result = statement(db, `
+        INSERT INTO log_events
+          (session_id, turn_seq, sequence, type, payload, full_payload, duration_ms, created_at)
+        SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?, datetime('now')
+          FROM log_events WHERE session_id = ? AND turn_seq = ?`)
+        .run(sessionId, turnSeq, type, JSON.stringify(stored), full ? 1 : 0, durationMs ?? null,
+          sessionId, turnSeq)
+      return Number(result.lastInsertRowid)
     } catch {
       // 连 warning 都写不进去时静默放弃，否则会无限递归
       return null
@@ -161,24 +155,17 @@ export class Logger {
     if (boundary <= 0) return
 
     try {
-      const rows = this.options.db
-        .prepare(
-          `SELECT id, type, payload FROM log_events
-            WHERE session_id = ? AND turn_seq < ?`,
-        )
-        .all(this.options.sessionId, boundary) as Record<string, unknown>[]
-
-      for (const row of rows) {
-        const trimmed = stripHeavyFields(
-          row.type as string,
-          JSON.parse(row.payload as string) as unknown,
-        )
-        this.options.db
-          .prepare('UPDATE log_events SET payload = ? WHERE id = ?')
-          .run(JSON.stringify(trimmed), row.id as number)
-      }
+      // 部分索引只包含尚未剥离的 full 行。换档、重开、跨轮次清理都不需要回扫历史。
+      statement(this.options.db, `
+        UPDATE log_events SET full_payload = 0,
+          payload = CASE type
+            WHEN 'context_assembled' THEN json_remove(payload, '$.messages')
+            WHEN 'model_called' THEN json_remove(payload, '$.prompt')
+            ELSE payload END
+        WHERE full_payload = 1 AND session_id = ? AND turn_seq < ?`)
+        .run(this.options.sessionId, boundary)
     } catch {
-      // 保留策略失败不影响对局
+      this.warn(currentSeq, '完整日志清理失败，下次继续尝试', { boundary })
     }
   }
 }

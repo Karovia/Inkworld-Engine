@@ -46,9 +46,14 @@ export function openDatabase(options: OpenOptions): DatabaseSync {
     )
   }
 
-  db.exec('PRAGMA foreign_keys = ON')
-  createSchema(db)
-  return db
+  try {
+    db.exec('PRAGMA foreign_keys = ON')
+    createSchema(db)
+    return db
+  } catch (cause) {
+    db.close()
+    throw cause
+  }
 }
 
 export function closeDatabase(db: DatabaseSync): void {

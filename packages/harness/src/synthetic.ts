@@ -138,7 +138,6 @@ class SyntheticProvider implements ModelProvider {
   }
 }
 
-
 export interface SyntheticRun {
   db: DatabaseSync
   sessionId: number
@@ -215,36 +214,21 @@ export async function runSyntheticSession(options: SyntheticOptions): Promise<Sy
   return { db: session.database, sessionId: session.id, path }
 }
 
+/** 每页默认只有 50 条。已有观察可能在任何一页，不能把第一页未命中视为首次观察。 */
+function currentObservation(session: Session, entityId: number, semanticKey: string): number | undefined {
+  for (let page = 1; ; page++) {
+    const result = session.facts.query({ entityId, includeSuperseded: false, believedBy: null, page })
+    const current = result.items.find(fact => fact.enabled && fact.content.startsWith(`${semanticKey}：`))
+    if (current) return current.id
+    if (page * result.pageSize >= result.total) return undefined
+  }
+}
+
 function injectResolvedConflict(session: Session, entityIndex: number, turn: number): void {
   const entityId = session.entities.get(entityIndex + 1).id
   const semanticKey = `心结${entityIndex}`
-  const existing = session.facts
-    .query({ entityId, includeSuperseded: false })
-    .items.filter((fact) => fact.content.startsWith(`${semanticKey}：`))
-
+  const previousId = currentObservation(session, entityId, semanticKey)
   const newValue = `${semanticKey}：第${turn}轮时值发生了变化`
-  if (existing.length === 0) {
-    session.facts.add({
-      entityId,
-      content: newValue,
-      believedBy: null,
-      keys: [semanticKey],
-      always: false,
-      position: 'atDepth',
-      depth: 2,
-      order: 100,
-      enabled: true,
-      validFrom: turn * 2,
-      validUntil: null,
-      supersededBy: null,
-      sourceTurn: turn * 2 - 1,
-      sourceQuote: null,
-      confidence: 'high',
-    })
-    return
-  }
-
-  // 正确消解：旧的设 validUntil 与 supersededBy，两条都保留
   const newId = session.facts.add({
     entityId,
     content: newValue,
@@ -262,10 +246,9 @@ function injectResolvedConflict(session: Session, entityIndex: number, turn: num
     sourceQuote: null,
     confidence: 'high',
   })
-  const oldest = existing[0]
-  if (oldest !== undefined) {
+  if (previousId !== undefined) {
     session.facts.update(
-      oldest.id,
+      previousId,
       { validUntil: turn * 2, supersededBy: newId },
       { actor: 'extractor', reason: '矛盾消解：新观察取代旧值' },
     )

@@ -1,0 +1,48 @@
+{
+  "node": "v22.22.3",
+  "platform": "darwin",
+  "cpu": "Apple M1",
+  "options": {
+    "turns": 500,
+    "entityCount": 8,
+    "seed": 20260820
+  },
+  "runs": 5,
+  "initMs": [
+    46.08258300000001,
+    56.177249999999994,
+    46.746624999999995,
+    45.807209,
+    46.62975
+  ],
+  "elapsedMs": [
+    883.077542,
+    1091.546125,
+    1031.300292,
+    806.9974169999999,
+    770.426917
+  ],
+  "dbBytes": 17977344,
+  "p50Ms": 1.3436874999999873,
+  "p95Ms": 2.919208000000026,
+  "medianMs": 883.077542,
+  "turnsPerSecond": 566.2016937579418,
+  "checks": {
+    "promptsSha256": "57fe30f392dc5cf703497d5afa4a6c5894759dc8d8aa3daa049fcff2a5cb72cc",
+    "auditSha256": "0e230aa81eb262705cdc8b342c04e5d1aa9a628cf259d19a23ef25e06da95b8b",
+    "contexts": 500,
+    "calls": 500,
+    "retained": 10,
+    "facts": 404,
+    "summaries": 490,
+    "auditRows": 14080,
+    "quality": {
+      "unresolvedConflicts": 0,
+      "brokenProvenance": 0,
+      "goldenHitRate": 1,
+      "droppedAlways": 0,
+      "missedCases": []
+    },
+    "sha256": "a2a53fa4ae8c460f0c7cfc33abc30beb6abf9528635f39ef94cd2625be2a426b"
+  }
+}

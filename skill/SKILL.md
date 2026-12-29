@@ -49,12 +49,15 @@ For a persistent story, allocate one file and one session per save. Seed entitie
 | Limit subjective knowledge | [08](examples/08-角色视角与预览.ts) uses `preview` and `turn` with `viewpointEntityId`. Only beliefs on facts and relations are filtered. Dialogue, summaries, rules and pinned descriptions are shared. |
 | Fork or undo | [09](examples/09-分岔路与撤销.ts) backs up a save and reverts the latest content edit. If `REVERT_UNSAFE` occurs, inspect later changes before making a correction. |
 | Connect a model | [10](examples/10-接入聊天模型.ts) supplies an offline transport. Remove the fake fetch for a real Chat Completions endpoint or implement `complete` and `summarizeAndExtract`. |
+| Test exact branch replay | [11](examples/11-校验后重放.ts) scopes replay to an explicit provider and checks the result source. |
 
-## Inspect both caches
+## Inspect preview, prefix and replay metrics
 
-Call `session.previewMany(inputs, { viewpointEntityId })` to compare choices at the same point. Passing an unchanged input to `turn` reuses a validated plan. Check `session.previewCacheStats()`, or use `previewCacheSize: 0` to opt out. Replies are always generated.
+Call `session.previewMany(inputs, { viewpointEntityId })` to compare choices at the same point. Passing an unchanged input to `turn` reuses a validated plan. Check `session.previewCacheStats()`, or use `previewCacheSize: 0` to opt out. The preview cache contains plans only.
 
 The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system blocks precede conditional lore and summaries. Explicit depth injections and chat roles stay in place. Choose `'chat'` for original system block order, or `'legacy'` for older adapters. If the service supports it, pass an opaque `promptCacheKey` to the provider. Keep keys scoped to one app and tenant. Read `result.usage.cachedPromptTokens` and `cacheHitRate` from the model service. A null value means the service did not supply usable measurements. Keep local preview hits separate.
+
+Reserve `ReplayCache` for explicitly repeatable work such as testing a story branch from a fixed save. Pass it to individual turns. Use one instance per provider, user and story. Require a pure synchronous `accept` predicate to check curated text or a response schema when appropriate. A rejection bypasses reuse. Always validate before display. Compare `replySource`, `usage.modelCalls` and `replayCache.stats()` separately from provider token counts. Clear cached text on logout and whenever model settings change.
 
 ## Verify before handing off
 

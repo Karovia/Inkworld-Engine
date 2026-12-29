@@ -1,0 +1,103 @@
+{
+  "live": true,
+  "endpoint": "https://text.pollinations.ai/openai",
+  "model": "openai-fast",
+  "edition": "36acec19",
+  "samples": [
+    {
+      "kind": "first",
+      "actor": "guard",
+      "change": false,
+      "expected": "铁匠",
+      "reply": "铁匠",
+      "matched": true,
+      "ms": 8652.284833,
+      "source": "provider",
+      "modelCalls": 1,
+      "cachedPromptTokens": 0,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous"
+    },
+    {
+      "kind": "replay",
+      "actor": "guard",
+      "change": false,
+      "expected": "铁匠",
+      "reply": "铁匠",
+      "matched": true,
+      "ms": 1.0331249999999272,
+      "source": "replay",
+      "modelCalls": 0,
+      "cachedPromptTokens": null
+    },
+    {
+      "kind": "first",
+      "actor": "traveller",
+      "change": false,
+      "expected": "王子",
+      "reply": "旅人",
+      "matched": false,
+      "ms": 8094.533583999997,
+      "source": "provider",
+      "modelCalls": 1,
+      "cachedPromptTokens": 0,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous"
+    },
+    {
+      "kind": "replay",
+      "actor": "traveller",
+      "change": false,
+      "expected": "王子",
+      "reply": "旅人",
+      "matched": false,
+      "ms": 0.9462500000008731,
+      "source": "replay",
+      "modelCalls": 0,
+      "cachedPromptTokens": null
+    },
+    {
+      "kind": "first",
+      "actor": "guard",
+      "change": true,
+      "expected": "画师",
+      "reply": "旅人是王子",
+      "matched": false,
+      "ms": 6770.009541000007,
+      "source": "provider",
+      "modelCalls": 1,
+      "cachedPromptTokens": 0,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous"
+    },
+    {
+      "kind": "replay",
+      "actor": "guard",
+      "change": true,
+      "expected": "画师",
+      "reply": "旅人是王子",
+      "matched": false,
+      "ms": 0.9808750000083819,
+      "source": "replay",
+      "modelCalls": 0,
+      "cachedPromptTokens": null
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "firstMedianMs": 8094.533583999997,
+    "replayMedianMs": 0.9808750000083819,
+    "stats": {
+      "size": 3,
+      "bytes": 27,
+      "capacity": 32,
+      "maxBytes": 1048576,
+      "ttlMs": 300000,
+      "hits": 3,
+      "misses": 3,
+      "evictions": 0,
+      "expired": 0,
+      "rejected": 0
+    }
+  }
+}

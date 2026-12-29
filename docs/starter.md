@@ -13,9 +13,9 @@ npm start
 
 把两个 tgz 文件一起复制到已有工程，执行 `npm install ./inkworld-core-0.1.0.tgz ./inkworld-runtime-0.1.0.tgz`。要使用 Codex 技能，将整个 `inkworld-engine` 文件夹复制到该工程的 `.agents/skills/`，然后使用下面的提示词。
 
-> 请用 $inkworld-engine 为当前游戏接入持久化记忆。先用离线模型验证守卫的认知与世界事实能分开召回，再接入项目已有模型。
+> 请用 $inkworld-engine 为当前游戏接入持久化记忆。先用示例验证守卫的认知与世界事实能分开召回，再接入项目已有模型。
 
-[中文指南](inkworld-engine/references/zh-CN.md) · [10 个示例](inkworld-engine/examples/)
+[中文指南](inkworld-engine/references/zh-CN.md) · [11 个示例](inkworld-engine/examples/)
 
 ## Quick start
 

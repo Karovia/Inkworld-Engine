@@ -2,22 +2,24 @@
 
 [中文介绍](../README.md) · [English overview](../README.en.md) · [Raw measurements](benchmarks/)
 
-The **139.7×** result measures a deterministic 500-turn offline session on a single Apple M1. It includes the full engine loop and SQLite writes. Online inference was tested separately. The anonymous service reported **zero cached prompt tokens** in both arms. Neither the offline speedup nor a longer common prefix establishes a model-side speedup.
+In [five alternating pairs](benchmarks/paired.json) of deterministic 500-turn offline sessions, the median fell from **91.623 s to 0.812 s (112.8×)** on a single Apple M1. It includes the full engine loop and SQLite writes. Online inference was tested separately. The free online service reported **zero cached input tokens across 15 prefix tests**. Three validated branch replays avoided three generation calls. These tests do not establish a speedup for generating new text.
 
 ## 500 轮完整会话
 
-在同一台 Apple M1、macOS arm64、Node 22.22.3、pnpm 9.12.0 上，先测原版，再测候选版。每个版本独立启动 5 个串行子进程，各用新文件。主指标取会话总耗时的中位数，逐轮分位数取各进程分位数的中位数。
+在同一台 Apple M1、macOS arm64、Node 22.22.3、pnpm 9.12.0 上，[交替测试两版](benchmarks/paired.json)。第 1、3、5 组先运行原版，第 2、4 组先运行优化版。每次启动新的子进程，使用独立存档，10 次运行均为串行。主指标取会话总耗时的中位数，逐轮分位数取各进程分位数的中位数。
 
-| 指标 | [原版 9c40a6a](benchmarks/baseline.json) | [发布候选 33815b0](benchmarks/release.json) |
+| 指标 | 原版 `9c40a6a` | 优化版 `972afd6` |
 | --- | ---: | ---: |
-| 500 轮会话中位耗时 | 101,916.70 ms | 729.39 ms |
-| 单轮 p50 | 171.53 ms | 1.19 ms |
-| 单轮 p95 | 471.10 ms | 1.97 ms |
+| 500 轮会话中位耗时 | 91,622.60 ms | 812.48 ms |
+| 单轮 p50 | 156.67 ms | 1.31 ms |
+| 单轮 p95 | 407.42 ms | 1.95 ms |
 | 关闭后的数据库文件 | 47,460,352 B | 17,977,344 B |
 | 全部上下文 / 回复生成次数 | 500 / 500 | 500 / 500 |
 | 事实 / 摘要 / 字段审计 | 404 / 490 / 14,080 | 404 / 490 / 14,080 |
 
-用两个未经四舍五入的中位数相除得到 139.729。原版五次用时在 93.69 至 108.00 秒之间，候选版为 0.696 至 0.795 秒。保留两个开发阶段的独立测量，分别为 [0417df3 的 142.2×](benchmarks/candidate.json) 和 [fbe17f8 的 137.9×](benchmarks/recheck.json)。各阶段共享同一组原版样本，发布结论采用最后一次复测。
+用两个未经四舍五入的中位数相除得到 112.768。原版五次用时为 90.558 至 95.807 秒，优化版为 0.797 至 0.922 秒。各组的耗时比分别为 111.5×、117.1×、114.5×、100.3×、103.9×。此次对比没有启用回复重放，两版每轮都调用确定性合成器。
+
+早期测量先连续运行[原版](benchmarks/baseline.json)五次，再分别测量[0417df3](benchmarks/candidate.json)、[fbe17f8](benchmarks/recheck.json)、[33815b0](benchmarks/release.json) 和 [972afd6](benchmarks/replay-build.json)。短片中的第一组数据来自 `33815b0`，中位数从 101.917 秒降到 0.729 秒，约 139.7×。各次机器负载不同，主结论采用交替重测结果。
 
 - 工作负载固定为 8 个实体、种子 20260820、2000 token 上下文预算、完整日志和 10 轮完整提示词保留窗口。合成器执行生成、引用校验、压缩、分层合并、记忆写入和审计，故意包含错误引用及冲突。
 - 计时从创建临时存档之前开始，包括建表、原文提交、日志维护和关闭数据库时的 WAL 检查点。首次分词初始化单独列在 JSON 的 `initMs` 中。计时结束后才做哈希、完整性与质量检查。
@@ -52,9 +54,21 @@ The **139.7×** result measures a deterministic 500-turn offline session on a si
 
 另用一份新编号的地方志做了[路由提示试验](benchmarks/routed.json)。在 prefix 模式下，五轮沿用相同的 `promptCacheKey`。5 题全部命中预期名词，5 次提交均复用了各自的预览计划。服务端上报 6,599 个输入 token，其中 0 个命中缓存，模型请求的中位耗时为 8.319 秒。该服务接受参数，无法据此确认它采用了此路由提示。
 
+## 校验后重放分支
+
+`ReplayCache` 只在明确传入时启用。每个缓存绑定一个 provider 实例。使用者应按用户和故事分别创建实例，配置变更或退出时调用 `clear()`。在同一轮次、视角和消息序列上重用已提交的回复，会重查铁律，照常执行存档、日志和可能的摘要抽取。它只省去新的对话生成。普通剧情不传缓存即可获得新回答。
+
+用免费在线服务同一个别名测试三条剧情，分别是守卫、旅人和改写认知后的守卫。每条剧情从相同的起点备份成两个独立数据库，第一次生成，再用独立副本重放。计时覆盖 `await session.turn(...)`，包括提交原文和写日志。打开副本、准备数据、关闭数据库和遵守限流的等待均在计时区间外。
+
+- [最初的开放提问](benchmarks/replay-unverified.json)有 1 道答中预期词。三个副本均逐字复用了回答，其中两次也复现了模型错误。仅检查提示词是否一致，无法判断回答是否正确。
+- [增加明确的摘录指令并校验](benchmarks/replay-verified.json)后，三个首次回答分别为铁匠、王子、画师，符合预期。三个副本复用对应回答，生成调用从六次降到三次。三次首次回合中位耗时 7,509.50 毫秒，三次重放中位耗时 1.19 毫秒。服务端对首次请求上报的缓存 token 为 0。重放没有请求服务，计数为 `null`。
+- 两组指令不同，不能把回答质量的变化归因于缓存。脚本里的 `accept` 根据剧情已知身份检查两字答案。实际工程可检查固定任务的响应格式或许可的动作。校验失败时不会复用，首次回答仍需由应用审核。命中率取决于同一分支出现的频率。三组数据无法预测连续新剧情的命中率。
+
+The optional replay cache stores complete replies in process memory, limited by entry count, lifetime and byte size. Exact branch replay skipped three generation requests in the validated run. Two wrong answers were also reusable in an earlier unvalidated run. The second run used a clearer question and an explicit output check. Neither test measures faster generation of new text.
+
 ## Reproduce · 复现
 
-Run the same benchmark script against two built checkouts. A full history is needed for the baseline commit. The reference worktree can be built without changing the current checkout.
+Run the same benchmark script against two built checkouts. A full history is needed for the baseline commit. The reference worktree can be built without changing the current checkout. The paired script runs each build five times and checks that all ten outputs agree. To repeat the exact comparison, build and pass a second worktree at `972afd6` via `--candidate`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -72,6 +86,7 @@ node scripts/benchmark-context.mjs
 node scripts/benchmark-context.mjs --batch --root ../inkworld-reference
 node scripts/benchmark-context.mjs --batch
 node scripts/benchmark-preview.mjs
+node scripts/benchmark-paired.mjs --baseline ../inkworld-reference --pairs 5
 ```
 
 The online script defaults to an offline comparison of prompts. The optional `--live` flag sends the public fictional fixture only. Requests run sequentially, at least 47 seconds apart. The service may change its free tier, rate limits or routed model. Check its model list before running. A missing provider measurement is reported as `null`. Only compare token counts from the same model and service.
@@ -80,4 +95,7 @@ The online script defaults to an offline comparison of prompts. The optional `--
 node scripts/benchmark-online.mjs
 node scripts/benchmark-online.mjs --live
 node scripts/benchmark-online.mjs --live --routed
+node scripts/benchmark-replay.mjs --verified
+node scripts/benchmark-replay.mjs --live
+node scripts/benchmark-replay.mjs --live --verified
 ```

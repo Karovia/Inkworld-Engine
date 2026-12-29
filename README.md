@@ -49,7 +49,7 @@ try {
 
 ## 接入你的应用
 
-1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十二个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
+1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十三个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
 2. 在应用中同时安装两个 `.tgz`。将套件中的整个 `inkworld-engine/` 目录复制到项目的 `.agents/skills/`。可直接向 Codex 提出「用 $inkworld-engine 为这个游戏接入存档，先验证守卫的视角，再接入已有模型」。详见[套件说明](docs/starter.md)。
 3. 参照[示例 10](skill/examples/10-接入聊天模型.ts)，以 `ChatCompletionsProvider` 替换 `EchoProvider`。删除示例中的模拟 `fetch`，传入完整 HTTPS 或本机回环地址、模型名，以及服务端提供的可选密钥。可用 `extractionModel` 单独配置摘要模型。自定义适配器实现 `complete` 与 `summarizeAndExtract`。
 
@@ -60,7 +60,7 @@ try {
 | [Core](packages/core/src) | 纯函数按时间、视角过滤，保留必选项，匹配关键词与别名，组装近期原文和分层摘要，按 token 预算取舍。返回所选内容、命中原因、丢弃记录和用量。 |
 | [Runtime](packages/runtime/src) | `Session` 排队处理回合，`TurnRunner` 编排模型请求、规则检查、提交和压缩。`SessionStore` 增量维护快照，SQLite 负责原文、记忆、日志与字段审计。 |
 | [Harness](packages/harness/src) | 确定性长会话测试检查矛盾、引用、黄金召回与必选项。用固定种子的合成数据独立验证引擎行为。 |
-| [Skill](skill/) | 交给编程助手的接入流程和[十二个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
+| [Skill](skill/) | 交给编程助手的接入流程和[十三个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
 
 - **互动小说**可以在关键选择前调用 `await session.backupTo(newPath)`，生成独立可打开的支线。用 `timeline` 追踪事实和关系的变化。
 - **角色扮演**可以给事实和关系标注认知主体，按视角召回。原文、摘要、世界书和钉住的描述仍然共享。宿主需要单独处理严格保密的剧情。
@@ -90,6 +90,8 @@ console.log(result.timings.compressionMs)
 聊天适配器默认使用 `historyMode: 'prefix'`。常驻系统内容放在易变的关键词记忆和摘要之前，保留原文角色与显式深度插入。若服务支持，可配置不含个人信息的 `promptCacheKey`。每轮的 `usage.cachedPromptTokens` 和 `usage.cacheHitRate` 以模型服务实报为准，缺失或异常的计数显示为 `null`。需要逐块保留原来的排列时请选 `'chat'`。
 
 如果要重复验证同一剧情，可为同一用户的同一故事创建 `new ReplayCache(provider, { accept })`，只给允许重放的 `turn(input, { replayCache })` 传入它。独立分支的轮次、视角和完整消息必须相同。默认不开启。缓存保留回复正文，换用户或模型配置时清空。命中时 `replySource` 为 `'replay'`，生成请求计数为零，压缩和存档照常执行。校验仅决定复用，显示前仍需检查内容。见[示例 11](skill/examples/11-校验后重放.ts)。
+
+多个独立存档要同时验证同一个选择时，可显式传入 `new ReplayCache(provider, { accept, coalesce: true })`。等待者在首个分支提交后重查规则，再各自保存。一次[免费在线测试](docs/benchmarks/coalesce-online.json)里，8 份存档共用 1 次生成，全部答对。这个优化只适用于相同分支。[示例 13](skill/examples/13-并发复用相同分支.ts) 展示了独立提交和请求计数。
 
 ## 性能与边界
 

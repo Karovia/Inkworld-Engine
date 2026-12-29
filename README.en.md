@@ -49,7 +49,7 @@ try {
 
 ## Integrate with a host app
 
-1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and twelve executable examples.
+1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and thirteen executable examples.
 2. Install both tarballs together in your app. For Codex, copy the entire `inkworld-engine/` folder from the kit into your project's `.agents/skills/`. Try “Use $inkworld-engine to add persistent memory to this game. Verify the guard's viewpoint offline before connecting its model.” See the [starter guide](docs/starter.md).
 3. For a Chat Completions endpoint, start with [example 10](skill/examples/10-接入聊天模型.ts). Remove the mock `fetch`, supply a full HTTPS or loopback URL, a model name and an optional server-side API key. Set `extractionModel` for a separate summariser. Other adapters implement `complete` and `summarizeAndExtract`.
 
@@ -60,7 +60,7 @@ try {
 | [Core](packages/core/src) | Pure functions filter by time and perspective, reserve mandatory items, match keywords and aliases, assemble recent dialogue and layered summaries, then apply a token budget. Plans include selected items, reasons, omissions and usage. |
 | [Runtime](packages/runtime/src) | `Session` queues turns. `TurnRunner` coordinates model calls, rule checks, commits and compression. `SessionStore` updates snapshots incrementally. SQLite stores the transcript, memories, logs and field-level audit trail. |
 | [Harness](packages/harness/src) | A deterministic provider drives long sessions. Quality checks cover conflicting facts, provenance, recall and mandatory items. |
-| [Skill](skill/) | Guides a coding agent through integration with [twelve examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
+| [Skill](skill/) | Guides a coding agent through integration with [thirteen examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
 
 - **Interactive fiction** can fork a save with `await session.backupTo(newPath)` before a choice. Follow changes to facts and relationships on the timeline.
 - **Role-playing games** can scope beliefs on facts and relationships to a character. Dialogue, summaries, lore and pinned descriptions remain shared. Keep private information separate in the host.
@@ -90,6 +90,8 @@ Use `session.previewMany([first, second], options)` to compare choices. A matchi
 The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system content comes before keyword matches and summaries. Chat roles and explicit depth injections are preserved. Use an opaque `promptCacheKey` only on services that support it. The service supplies `usage.cachedPromptTokens` and `usage.cacheHitRate`. A missing or invalid report yields `null`. Choose `'chat'` for the original system block order.
 
 For reproducible branch tests, create `new ReplayCache(provider, { accept })` per user and story. Opt in on individual calls with `turn(input, { replayCache })`. Reuse requires the same provider instance, turn number, viewpoint and exact messages. On a hit, `replySource` is `'replay'` and generation counts are zero. Saving and compression still run. Entries contain response text, so clear them on sign-out or configuration changes. Check output before display. The predicate governs reuse only. See [example 11](skill/examples/11-校验后重放.ts).
+
+For identical branches started together, opt in with `new ReplayCache(provider, { accept, coalesce: true })`. Each waiting branch checks its own rules after the first reply commits, then writes its own save. In [one free online test](docs/benchmarks/coalesce-online.json), eight simultaneous copies used one generation and all recorded the correct answer. See [example 13](skill/examples/13-并发复用相同分支.ts).
 
 ## Performance
 

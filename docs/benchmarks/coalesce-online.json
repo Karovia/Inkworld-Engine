@@ -1,0 +1,101 @@
+{
+  "live": true,
+  "model": "openai-fast",
+  "endpoint": "https://text.pollinations.ai/openai",
+  "edition": "50d1ce2b",
+  "scene": "雨港夜巡 · 50d1ce2b。旅人离开时把一盏蓝色的灯交给了守卫。",
+  "prompt": "记录中灯的颜色是什么？只写颜色的两个汉字，不加标点。",
+  "expected": "蓝色",
+  "attempts": 1,
+  "request": {
+    "status": 200,
+    "ms": 5858.695916,
+    "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+    "tier": "anonymous",
+    "promptTokens": 79,
+    "cachedPromptTokens": 0
+  },
+  "concurrent": {
+    "size": 8,
+    "batchMs": 5881.674916,
+    "batch": [
+      {
+        "source": "provider",
+        "reply": "蓝色",
+        "ms": 5869.939709,
+        "rows": 2,
+        "calls": 1
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5874.375667,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5878.810792,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5879.04575,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5879.349375,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5879.756458,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5880.489750000001,
+        "rows": 2,
+        "calls": 0
+      },
+      {
+        "source": "replay",
+        "reply": "蓝色",
+        "ms": 5880.779125,
+        "rows": 2,
+        "calls": 0
+      }
+    ],
+    "stats": {
+      "size": 1,
+      "bytes": 6,
+      "capacity": 32,
+      "maxBytes": 1048576,
+      "ttlMs": 300000,
+      "hits": 7,
+      "misses": 1,
+      "evictions": 0,
+      "expired": 0,
+      "rejected": 0,
+      "pending": 0,
+      "waits": 7
+    }
+  },
+  "warm": {
+    "source": "replay",
+    "reply": "蓝色",
+    "ms": 7.250749999999243,
+    "rows": 2,
+    "calls": 0
+  }
+}

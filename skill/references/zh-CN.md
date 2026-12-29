@@ -6,7 +6,7 @@
 
 - 在仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，再运行 `node --experimental-strip-types skill/examples/08-角色视角与预览.ts`。
 - 在下载的 SDK 套件中执行 `npm install`，再执行 `npm start`。这一步使用 EchoProvider，不会请求外部模型。
-- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.2.0.tgz ./inkworld-runtime-0.2.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
+- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.3.0.tgz ./inkworld-runtime-0.3.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
 
 ## 从预览到真模型
 
@@ -19,6 +19,8 @@
 ## 提前显示已保存的回复
 
 [示例 12](../examples/12-先读回复再等摘要.ts) 中，调用一次 `const turn = session.startTurn(input)`，等待 `turn.committed`，检查 `violations` 后再显示。等待 `turn.finished` 后再读写记忆。原文没有写入时两项都会失败。摘要失败时，已提交的原文依然保留。下一个回合会等待前一轮的记忆处理完成。
+
+[示例 13](../examples/13-并发复用相同分支.ts) 用 `coalesce: true` 合并同一用户、同一故事的相同并发请求。先准备独立存档，再同时调用。等待者收到已提交的回复后会重查铁律并写入自己的存档。没有可用回复、缓存被清空或容量已满时，分别处理 `REPLAY_UNAVAILABLE`、`REPLAY_CLEARED`、`REPLAY_CAPACITY`，避免整批自动重试。取消等待者不会取消首个请求。
 
 如果摘要请求频繁，可在打开会话时试用 `compressionTargetRatio: 0.7`。只有近期原文超出额度才会多处理一批，给后续回合留出空间。`compressionLimits(budget, ratio)` 可计算触发线和目标值。默认比例为 1。批量处理会改变抽取粒度，先用真实故事测试召回和事实密度。
 

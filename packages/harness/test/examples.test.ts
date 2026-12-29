@@ -9,7 +9,7 @@ describe('skill 示例（验收条款 10）', () => {
   const files = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith('.ts'))
 
   it('示例目录非空（防止路径写错导致空跑通过）', () => {
-    expect(files.length).toBeGreaterThanOrEqual(12)
+    expect(files.length).toBeGreaterThanOrEqual(13)
   })
 
   it.each(files)('%s 能实际跑通', (file) => {

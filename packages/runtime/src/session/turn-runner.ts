@@ -176,50 +176,47 @@ export class TurnRunner {
     const usage: TurnResult['usage'] = {
       promptTokens: 0, cachedPromptTokens: 0, cacheHitRate: null, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
     }
-    const replay = options.replayCache
-      ? openReplay(options.replayCache, this.provider, state, plan, options.viewpointEntityId ?? null)
-      : undefined
+    let replay: Awaited<ReturnType<typeof openReplay>> | undefined
     let reply = ''
     let violations: Violation[] = []
     const generationStart = performance.now()
+    let commitStart: number
     try {
-      if (replay?.hit) {
-        reply = replay.content
-        usage.cachedPromptTokens = null
-        journal.record(playerSeq, 'rule_checked', { violations, attempt: 0, source: 'replay' })
+      try {
+        if (options.replayCache) {
+          const probe = openReplay(options.replayCache, this.provider, state, plan,
+            options.viewpointEntityId ?? null, timeoutMs, options.signal)
+          replay = probe instanceof Promise ? await probe : probe
+        }
+        if (replay?.hit) {
+          reply = replay.content
+          usage.cachedPromptTokens = null
+          journal.record(playerSeq, 'rule_checked', { violations, attempt: 0, source: 'replay' })
+        }
+        for (let attempt = 0; !replay?.hit && attempt <= this.settings.maxRegenerations; attempt++) {
+          const response = await this.generate(plan, usage, journal, options.signal, timeoutMs)
+          reply = response.content
+          violations = checkHardRules(reply, state.lore)
+          journal.record(playerSeq, 'rule_checked', { violations, attempt })
+          if (violations.length === 0 || attempt === this.settings.maxRegenerations) break
+          journal.record(playerSeq, 'regenerated', { attempt: attempt + 1, violations })
+        }
+        checkCancellation(options.signal)
+      } catch (cause) {
+        journal.warn(playerSeq, '生成中止，未提交原文', {
+          attempts: usage.attempts,
+          code: cause instanceof InkWorldError ? cause.code : 'PROVIDER_FAILURE',
+        })
+        this.store.record(() => journal.flush(this.logger, this.db))
+        throw cause
       }
-      for (let attempt = 0; !replay?.hit && attempt <= this.settings.maxRegenerations; attempt++) {
-        const response = await this.generate(plan, usage, journal, options.signal, timeoutMs)
-        reply = response.content
-        violations = checkHardRules(reply, state.lore)
-        journal.record(playerSeq, 'rule_checked', { violations, attempt })
-        if (violations.length === 0 || attempt === this.settings.maxRegenerations) break
-        journal.record(playerSeq, 'regenerated', { attempt: attempt + 1, violations })
-      }
-      checkCancellation(options.signal)
-    } catch (cause) {
-      journal.warn(playerSeq, '生成中止，未提交原文', {
-        attempts: usage.attempts,
-        code: cause instanceof InkWorldError ? cause.code : 'PROVIDER_FAILURE',
-      })
-      this.store.record(() => journal.flush(this.logger, this.db))
-      throw cause
+      commitStart = performance.now()
+      this.commitTurns(state, playerSeq, narratorSeq, input, reply)
+      if (replay && !replay.hit && !violations.length) replay.commit(reply)
+    } finally {
+      // 等待者只依赖已提交并通过校验的原文，摘要与日志仍由每个分支独立处理。
+      if (replay && !replay.hit) replay.release()
     }
-    const commitStart = performance.now()
-    const turns: NewTurn[] = [
-      { seq: playerSeq, role: 'player', speaker: null, content: input, tokenCount: countTokens(input) },
-      { seq: narratorSeq, role: 'narrator', speaker: null, content: reply, tokenCount: countTokens(reply) },
-    ]
-    const context = {
-      db: this.db, sessionId: this.sessionId, turnSeq: playerSeq,
-      actor: 'agent' as const, reason: '轮次提交', eventId: null,
-    }
-    this.store.write(state, () => {
-      for (const turn of turns) state.turns.push({ id: insertTurn(context, turn), ...turn })
-      statement(this.db, 'UPDATE sessions SET current_seq = ? WHERE id = ?')
-        .run(narratorSeq, this.sessionId)
-      state.currentSeq = narratorSeq
-    })
     this.cache.clear()
     journal.record(narratorSeq, 'reply_committed', {
       reply, violations, ...(replay?.hit ? { source: 'replay' } : {}),
@@ -240,7 +237,6 @@ export class TurnRunner {
       logStart = performance.now()
       this.store.record(flush)
     }
-    if (replay && !replay.hit && !violations.length) replay.commit(reply)
     const end = performance.now()
     return {
       seq: narratorSeq, reply, replySource, violations, plan, usage,
@@ -253,6 +249,23 @@ export class TurnRunner {
         totalMs: end - start,
       },
     }
+  }
+
+  private commitTurns(state: SessionState, playerSeq: number, narratorSeq: number, input: string, reply: string) {
+    const turns: NewTurn[] = [
+      { seq: playerSeq, role: 'player', speaker: null, content: input, tokenCount: countTokens(input) },
+      { seq: narratorSeq, role: 'narrator', speaker: null, content: reply, tokenCount: countTokens(reply) },
+    ]
+    const context = {
+      db: this.db, sessionId: this.sessionId, turnSeq: playerSeq,
+      actor: 'agent' as const, reason: '轮次提交', eventId: null,
+    }
+    this.store.write(state, () => {
+      for (const turn of turns) state.turns.push({ id: insertTurn(context, turn), ...turn })
+      statement(this.db, 'UPDATE sessions SET current_seq = ? WHERE id = ?')
+        .run(narratorSeq, this.sessionId)
+      state.currentSeq = narratorSeq
+    })
   }
 
   private async generate(

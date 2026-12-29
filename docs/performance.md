@@ -123,6 +123,14 @@ The release kit was also tested from a clean installation with the free online e
 
 The optional replay cache stores complete replies in process memory, limited by entry count, lifetime and byte size. Exact branch replay skipped three generation requests in the validated run. Two wrong answers were also reusable in an earlier unvalidated run. The second run used a clearer question and an explicit output check. Neither test measures faster generation of new text.
 
+### 并发请求合并 / Concurrent branch replay
+
+[SDK 0.3.0 实测记录](benchmarks/coalesce-online.json)使用匿名 `openai-fast` 和虚构的夜巡记录。8 个独立 SQLite 存档完成预览后，同时询问灯的颜色。首个分支发出一次请求，耗时 5.859 秒。另 7 个分支等待原文提交，再分别校验、写入和记日志。整批用时 5.882 秒，8 个答案都是「蓝色」。第 9 份独立存档随后直接重放，用时 7.25 毫秒。服务报告命中 0 / 79 输入 token。计时包含 `session.turn`，不含准备、预览、关库和事后检查。仅一次测量，无法推算普通新问题的耗时。
+
+[示例 13](../skill/examples/13-并发复用相同分支.ts) 显式选择 `coalesce: true`，默认关闭。共享范围仅限同一进程内同一个缓存实例。请按用户、故事和模型实例隔离。每个等待者有独立的超时和取消信号，首个分支的摘要与日志不会阻塞其他副本。首个请求没有留下可用回复时，等待者收到 `REPLAY_UNAVAILABLE`。清空缓存会唤醒等待者并返回 `REPLAY_CLEARED`，不会取消已经发往模型的请求。不同并发键的上限也由 `capacity` 控制，达到上限后新键返回 `REPLAY_CAPACITY`。以上情况都不会替等待者自动补发。计数器 `waits` 包含已中止的等待，`pending` 是尚在生成的不同键数，`hits` 记录校验后读取缓存的次数。存档并发变更仍可能令最后一次提交失败。
+
+The optional `coalesce` setting let eight independent saves share one online generation. The group took 5.882 s including the original 5.859 s request. A ninth warm replay took 7.25 ms. The service reported zero cached input tokens. This single trial measures duplicate work avoided. It does not establish an improvement in model latency. The same cache instance must stay within a single user, story and provider. Each waiting branch rechecks the committed reply, applies its own timeout and can abort independently. Handle unavailable replies, cache clearing and capacity errors without automatically retrying the entire group.
+
 ## Reproduce · 复现
 
 Run the same benchmark script against two built checkouts. A full history is needed for the baseline commit. The reference worktree can be built without changing the current checkout. The paired script runs each build five times and checks that all ten outputs agree. To repeat the exact comparison, build and pass a second worktree at `8ab6f7b` via `--candidate`.
@@ -169,4 +177,6 @@ node scripts/benchmark-replay.mjs --live
 node scripts/benchmark-replay.mjs --live --verified
 node scripts/benchmark-stages.mjs
 node scripts/benchmark-stages.mjs --live
+node scripts/benchmark-coalesce.mjs
+node scripts/benchmark-coalesce.mjs --live
 ```

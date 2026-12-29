@@ -99,6 +99,7 @@ Use `result.timings` to distinguish context, model, commit, compression and logg
 
 ## Saves and upgrades
 
+- In long saves, `session.facts.query` returns 50 records per page by default. Start with `page: 1` and keep the filters fixed. Continue until you find the record or `page * pageSize >= total`. Finish reading before writing so pages do not shift.
 - Close and back up old saves before upgrading. Opening a v1 file migrates it to v2 in a transaction. File databases use WAL. Use `backupTo` with a fresh path for online copies, since copying the main file alone can miss pending writes.
 - Prefer one live session per save. Re-read state after `SESSION_CONFLICT`. Cancellation during generation leaves the dialogue uncommitted. Extraction failure after commit preserves the reply, so check the log before resending.
 - The Chat Completions adapter uses role-aware history. Existing custom providers keep `legacy` mode by default. Set `historyMode: 'chat'` to opt in. Keyed soft lore now requires a match unless `always` is set.

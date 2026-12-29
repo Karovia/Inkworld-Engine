@@ -34,6 +34,7 @@
 
 | 现象 | 排查方法 |
 | --- | --- |
+| 记录很多，查不到旧事实 | `session.facts.query` 默认每页 50 条。用相同条件从 `page: 1` 逐页查到目标或 `page * pageSize >= total`，完成查询后再写入。 |
 | 关键条目完全没出现 | 查 enabled、validFrom、validUntil、角色视角、别名和 keys。关键词按字面匹配。 |
 | 关键条目在 dropped | 检查预算和 order。数值较小者优先，always 仅用于确需常驻的内容。 |
 | 抽取失败 | 查看 warning 和 sourceTurn。原文已保存，下一轮会继续尝试压缩。无依据的事实会被停用。 |

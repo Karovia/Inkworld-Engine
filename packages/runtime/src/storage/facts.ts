@@ -1,3 +1,4 @@
+import { statement } from './sqlite.js'
 import type { SQLInputValue } from 'node:sqlite'
 import { INJECT_POSITIONS, enumError, type Fact } from '@inkworld/core'
 import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
@@ -44,14 +45,13 @@ export function insertFact(context: WriteContext, fact: NewFact): number {
   assertPosition(fact.position)
   const fields = Object.keys(COLUMNS) as (keyof NewFact)[]
   const placeholders = fields.map(() => '?').join(', ')
-  context.db
-    .prepare(
-      `INSERT INTO facts (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
+  const result = statement(
+    context.db,
+    `INSERT INTO facts (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
        VALUES (?, ${placeholders})`,
-    )
-    .run(context.sessionId, ...fields.map((field) => toSql(field, fact[field])))
+  ).run(context.sessionId, ...fields.map((field) => toSql(field, fact[field])))
 
-  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  const id = Number(result.lastInsertRowid)
   recordInsert(context, 'facts', id, { ...fact })
   return id
 }

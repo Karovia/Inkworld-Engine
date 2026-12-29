@@ -37,9 +37,9 @@ function isLiveAt<T extends { validFrom: number; validUntil: number | null; enab
 }
 
 /**
- * ensemble（v1 唯一模式）下不按 believedBy 过滤：一个 AI 分饰多角，
+ * ensemble下不按 believedBy 过滤：一个 AI 分饰多角，
  * 必须知道全部主观认知才能把「被骗的守卫」演对。归属标注在渲染阶段加。
- * 过滤只在 solo 模式启用，那时角色不该知道的事物理上进不了上下文。
+ * solo 只限制事实和关系上的主观认知。对话、摘要和世界书依然共享。
  */
 function isKnownTo(believedBy: number | null, options: FilterOptions): boolean {
   if (options.mode === 'ensemble') return true

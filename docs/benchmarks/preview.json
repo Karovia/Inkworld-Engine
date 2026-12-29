@@ -1,0 +1,178 @@
+{
+  "disabledMs": 15.148429499999622,
+  "enabledMs": 10.066075999999555,
+  "trials": {
+    "disabled": [
+      {
+        "previews": 360,
+        "previewMs": 18.263479999999674,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 17.334164999999416,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 16.04595000000006,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 14.250908999999183,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 13.543252000001758,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 12.324869999997418,
+        "calls": 60,
+        "cache": {
+          "capacity": 0,
+          "size": 0,
+          "hits": 0,
+          "misses": 0,
+          "evictions": 0,
+          "reusedForTurns": 0
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      }
+    ],
+    "enabled": [
+      {
+        "previews": 360,
+        "previewMs": 10.72470800000093,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 9.98695099999918,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 10.145200999999929,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 10.175284000000602,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 9.143275000003314,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      },
+      {
+        "previews": 360,
+        "previewMs": 9.08444800000052,
+        "calls": 60,
+        "cache": {
+          "capacity": 8,
+          "size": 0,
+          "hits": 240,
+          "misses": 180,
+          "evictions": 0,
+          "reusedForTurns": 60
+        },
+        "sha256": "fe8aa0828e51558f787c235c5f676f217ccf663579666517342255be5adfbeeb"
+      }
+    ]
+  }
+}

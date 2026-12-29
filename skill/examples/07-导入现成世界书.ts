@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EchoProvider, InkWorld, importSillyTavernLorebook } from '../../packages/runtime/dist/index.js'
+import { EchoProvider, InkWorld } from '@inkworld/runtime'
 
 const dir = mkdtempSync(join(tmpdir(), 'inkworld-example-'))
 const session = await InkWorld.open({
@@ -40,18 +40,8 @@ const worldbook = {
   ],
 }
 
-const loaded = importSillyTavernLorebook(
-  {
-    db: session.database,
-    sessionId: session.id,
-    turnSeq: 0,
-    actor: 'human',
-    reason: '导入世界书',
-    eventId: null,
-  },
-  worldbook,
-  { logger: { warn: (seq, message) => console.log(`警告（第 ${seq} 句）：`, message) } },
-)
+const loaded = session.lore.importSillyTavern(worldbook, { actor: 'human' })
+console.log('导入警告', session.log.query({ type: 'warning' }).items)
 console.log('载入条数：', loaded)
 
 console.log('世界书条目 2：', session.lore.get(2))

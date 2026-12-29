@@ -1,8 +1,8 @@
 {
   "name": "@inkworld/runtime",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "engines": {
     "node": ">=22.22.0"
   },
@@ -16,5 +16,16 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     }
+  },
+  "types": "./dist/index.d.ts",
+  "description": "SQLite-backed role-playing memory SDK with inspectable context plans.",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Karovia/Inkworld-Engine.git",
+    "directory": "packages/runtime"
   }
 }

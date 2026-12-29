@@ -9,5 +9,5 @@
     "composite": false,
     "declaration": false
   },
-  "include": ["packages/*/src/**/*", "packages/*/test/**/*"]
+  "include": ["packages/*/src/**/*", "packages/*/test/**/*", "skill/examples/**/*.ts"]
 }

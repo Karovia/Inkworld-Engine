@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { assemble, DEFAULT_BUDGET, type BudgetConfig } from '@inkworld/core'
-import { loadSessionState } from '@inkworld/runtime'
+import { decodeLogPayload, loadSessionState } from '@inkworld/runtime'
 import type { GoldenCase } from './golden.js'
 
 export interface QualityMetrics {
@@ -29,12 +29,11 @@ export function measureQuality(
 ): QualityMetrics {
   const state = loadSessionState(db, sessionId)
 
-  // 指标 1：未消解矛盾。只看仍然生效（validUntil 为 null 且未被停用？—— enabled=false
-  // 的隔离条目不参与注入，但看板上仍是「活着的记录」，一并计入语义键分组）
+  // 角色的主观认知彼此独立，停用和隔离的记录不参与当前冲突计数。
   const liveByKey = new Map<string, number>()
   for (const fact of state.facts) {
-    if (fact.validUntil !== null) continue
-    const key = `${fact.entityId}::${semanticKey(fact.content)}`
+    if (!fact.enabled || fact.validUntil !== null || fact.validFrom > state.currentSeq) continue
+    const key = `${fact.entityId}::${fact.believedBy}::${semanticKey(fact.content)}`
     liveByKey.set(key, (liveByKey.get(key) ?? 0) + 1)
   }
   let unresolvedConflicts = 0
@@ -78,6 +77,7 @@ export function measureQuality(
       plan.selected.some(
         (item) =>
           item.source === expected.source &&
+          (expected.matchedKey === undefined || item.matchedKeys.includes(expected.matchedKey)) &&
           (item.content === expected.content || item.content.includes(expected.content)),
       ),
     )
@@ -87,18 +87,26 @@ export function measureQuality(
     goldenCases.length === 0 ? 1 : (goldenCases.length - missedCases.length) / goldenCases.length
 
   // 指标 4：被砍名单里不许出现 always 条目或铁律
+  // 正式的 DroppedItem.reason 是 budgetExceeded。合成会话不变更常驻标记，
+  // 因此可从最终快照还原必选集合，避免只检查 reason 造成假阴性。
+  const required = new Set<string>()
+  for (const fact of state.facts) if (fact.always) required.add(`fact:${fact.id}`)
+  for (const rel of state.relations) if (rel.always) required.add(`relation:${rel.id}`)
+  for (const rule of state.lore) if (rule.hard || rule.always) required.add(`lore:${rule.id}`)
+  for (const entity of state.entities) if (entity.pinned) required.add(`entity:${entity.id}`)
   let droppedAlways = 0
   const payloadRows = db
     .prepare(
       `SELECT payload FROM log_events WHERE session_id = ? AND type = 'context_assembled'`,
     )
-    .all(sessionId) as { payload: string }[]
+    .iterate(sessionId) as Iterable<{ payload: string }>
   for (const row of payloadRows) {
-    const payload = JSON.parse(row.payload) as {
-      dropped?: { reason?: string; bucket?: string }[]
+    const payload = decodeLogPayload('context_assembled', row.payload) as {
+      dropped?: { source?: string; id?: number; reason?: string; bucket?: string }[]
     }
     for (const dropped of payload.dropped ?? []) {
-      if (dropped.reason === 'always' || dropped.bucket === 'hardRules') droppedAlways += 1
+      if (dropped.reason === 'always' || dropped.bucket === 'hardRules' ||
+          required.has(`${dropped.source}:${dropped.id}`)) droppedAlways += 1
     }
   }
 

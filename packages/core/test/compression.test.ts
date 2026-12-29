@@ -150,3 +150,9 @@ describe('planCompression 的分层', () => {
     expect(plan.shouldCompress).toBe(false)
   })
 })
+
+it('调用方修改空计划中的数组不会污染下一轮', () => {
+  const state = makeState()
+  planCompression(state, config).turnSeqs.push(123)
+  expect(planCompression(state, config).turnSeqs).toEqual([])
+})

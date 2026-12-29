@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type { EntityKind, Fact, Turn } from '@inkworld/core'
-import { listChanges, type MemoryChange, type Page } from '../storage/changes.js'
+import { listChanges, pagination, type MemoryChange, type Page } from '../storage/changes.js'
 import { fromSqlBoolean, fromSqlJson } from '../storage/rows.js'
 
 /** 看板直接拿去画的节点 */
@@ -78,19 +78,13 @@ function liveClause(includeSuperseded: boolean): string {
   return 'valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)'
 }
 
-function paginate<T>(items: T[], page: number, pageSize: number): Page<T> {
-  const start = (page - 1) * pageSize
-  return { items: items.slice(start, start + pageSize), total: items.length, page, pageSize }
-}
-
 function readInt(db: DatabaseSync, sql: string, ...values: SQLInputValue[]): number {
   const row = db.prepare(sql).get(...values) as { n: number } | undefined
   return row?.n ?? 0
 }
 
 export function queryFacts(db: DatabaseSync, sessionId: number, filter: FactFilter): Page<Fact> {
-  const page = filter.page ?? 1
-  const pageSize = filter.pageSize ?? 50
+  const { page, pageSize } = pagination(filter)
   const at = resolveValidAt(db, sessionId, filter.validAt)
   const includeSuperseded = filter.includeSuperseded ?? false
 
@@ -159,7 +153,7 @@ export function graphRelations(
   filter: GraphFilter,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const at = resolveValidAt(db, sessionId, filter.validAt)
-  const live = liveClause(false)
+  const live = 'enabled = 1 AND ' + liveClause(false)
 
   // 收集关系。无 entityId 时取全部；有 entityId 时按 depth 做广度扩展
   const wanted = new Set<number>()
@@ -228,8 +222,8 @@ export function graphRelations(
   if (wanted.size > 0) {
     const placeholders = [...wanted].map(() => '?').join(', ')
     const rows = db
-      .prepare(`SELECT id, name, kind, pinned FROM entities WHERE id IN (${placeholders})`)
-      .all(...wanted) as Record<string, unknown>[]
+      .prepare(`SELECT id, name, kind, pinned FROM entities WHERE session_id = ? AND id IN (${placeholders})`)
+      .all(sessionId, ...wanted) as Record<string, unknown>[]
     for (const row of rows) {
       nodes.push({
         id: row.id as number,
@@ -248,84 +242,47 @@ export function queryTimeline(
   sessionId: number,
   filter: TimelineFilter,
 ): Page<TimelineEntry> {
-  const page = filter.page ?? 1
-  const pageSize = filter.pageSize ?? 50
-  const clauses = ['session_id = ?']
-  const values: SQLInputValue[] = [sessionId]
-  if (filter.entityId !== undefined) {
-    clauses.push('entity_id = ?')
-    values.push(filter.entityId)
+  const { page, pageSize } = pagination(filter)
+  // 成立、失效是两条独立事件。在数据库中筛选与分页，避免每次取一页都把整局读到 JS。
+  const centered = filter.entityId !== undefined
+  const facts = 'session_id = ?' + (centered ? ' AND entity_id = ?' : '')
+  const relations = 'session_id = ?' + (centered ? ' AND (from_entity_id = ? OR to_entity_id = ?)' : '')
+  const factArgs = filter.entityId === undefined ? [sessionId] : [sessionId, filter.entityId]
+  const relationArgs = filter.entityId === undefined ? [sessionId] : [sessionId, filter.entityId, filter.entityId]
+  const values = [...factArgs, ...factArgs, ...relationArgs, ...relationArgs]
+  const range: string[] = []
+  if (filter.from !== undefined) {
+    range.push('atSeq >= ?')
+    values.push(filter.from)
   }
-
-  const where = clauses.join(' AND ')
-  const entries: TimelineEntry[] = []
-
-  const factRows = db
-    .prepare(
-      `SELECT valid_from, valid_until, entity_id, content, source_turn
-         FROM facts WHERE ${where}`,
-    )
-    .all(...values) as Record<string, unknown>[]
-  for (const row of factRows) {
-    entries.push({
-      atSeq: row.valid_from as number,
-      kind: 'factAdded',
-      entityId: row.entity_id as number,
-      content: row.content as string,
-      sourceTurn: (row.source_turn as number | null) ?? null,
-    })
-    if (row.valid_until !== null) {
-      entries.push({
-        atSeq: row.valid_until as number,
-        kind: 'factSuperseded',
-        entityId: row.entity_id as number,
-        content: row.content as string,
-        sourceTurn: (row.source_turn as number | null) ?? null,
-      })
-    }
+  if (filter.to !== undefined) {
+    range.push('atSeq <= ?')
+    values.push(filter.to)
   }
-
-  // relations 的实体过滤是两端任一命中，与 facts 的 entity_id 列不同
-  const relationWhere =
-    filter.entityId === undefined
-      ? 'session_id = ?'
-      : 'session_id = ? AND (from_entity_id = ? OR to_entity_id = ?)'
-  const relationValues: SQLInputValue[] =
-    filter.entityId === undefined ? [sessionId] : [sessionId, filter.entityId, filter.entityId]
-  const relationRows = db
-    .prepare(
-      `SELECT valid_from, valid_until, from_entity_id, content, source_turn
-         FROM relations WHERE ${relationWhere}`,
-    )
-    .all(...relationValues) as Record<string, unknown>[]
-  for (const row of relationRows) {
-    entries.push({
-      atSeq: row.valid_from as number,
-      kind: 'relationAdded',
-      entityId: row.from_entity_id as number,
-      content: row.content as string,
-      sourceTurn: (row.source_turn as number | null) ?? null,
-    })
-    if (row.valid_until !== null) {
-      entries.push({
-        atSeq: row.valid_until as number,
-        kind: 'relationSuperseded',
-        entityId: row.from_entity_id as number,
-        content: row.content as string,
-        sourceTurn: (row.source_turn as number | null) ?? null,
-      })
-    }
-  }
-
-  entries.sort((left, right) => left.atSeq - right.atSeq || left.kind.localeCompare(right.kind))
-  const from = filter.from ?? Number.NEGATIVE_INFINITY
-  const to = filter.to ?? Number.POSITIVE_INFINITY
-  return paginate(entries.filter((entry) => entry.atSeq >= from && entry.atSeq <= to), page, pageSize)
+  const query = `
+    FROM (
+      SELECT valid_from AS atSeq, 'factAdded' AS kind, entity_id AS entityId,
+             content, source_turn AS sourceTurn, id FROM facts WHERE ${facts}
+      UNION ALL
+      SELECT valid_until, 'factSuperseded', entity_id, content, source_turn, id
+        FROM facts WHERE ${facts} AND valid_until IS NOT NULL
+      UNION ALL
+      SELECT valid_from, 'relationAdded', from_entity_id, content, source_turn, id
+        FROM relations WHERE ${relations}
+      UNION ALL
+      SELECT valid_until, 'relationSuperseded', from_entity_id, content, source_turn, id
+        FROM relations WHERE ${relations} AND valid_until IS NOT NULL
+    ) ${range.length ? 'WHERE ' + range.join(' AND ') : ''}`
+  const total = readInt(db, `SELECT COUNT(*) AS n ${query}`, ...values)
+  const items = db.prepare(`
+    SELECT atSeq, kind, entityId, content, sourceTurn ${query}
+    ORDER BY atSeq, kind, id LIMIT ? OFFSET ?`)
+    .all(...values, pageSize, (page - 1) * pageSize) as unknown as TimelineEntry[]
+  return { items: items.map(item => ({ ...item })), total, page, pageSize }
 }
 
 export function queryTurns(db: DatabaseSync, sessionId: number, filter: TurnFilter): Page<Turn> {
-  const page = filter.page ?? 1
-  const pageSize = filter.pageSize ?? 50
+  const { page, pageSize } = pagination(filter)
   const clauses = ['session_id = ?']
   const values: SQLInputValue[] = [sessionId]
   if (filter.fromSeq !== undefined) {

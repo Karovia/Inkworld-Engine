@@ -46,9 +46,19 @@ export function openDatabase(options: OpenOptions): DatabaseSync {
     )
   }
 
-  db.exec('PRAGMA foreign_keys = ON')
-  createSchema(db)
-  return db
+  try {
+    db.exec('PRAGMA foreign_keys = ON')
+    createSchema(db)
+    // WAL 减少反复写回相同页，保留 FULL 的每次提交同步；内存库自动维持 memory。
+    db.exec(`PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;
+      PRAGMA wal_autocheckpoint = 4096;
+      PRAGMA cache_size = -8192`)
+    return db
+  } catch (cause) {
+    db.close()
+    throw cause
+  }
 }
 
 export function closeDatabase(db: DatabaseSync): void {

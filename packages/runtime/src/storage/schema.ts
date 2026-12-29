@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { InkWorldError } from '@inkworld/core'
+import { transaction } from './sqlite.js'
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 /**
  * 全部建表 DDL。约定：
@@ -153,6 +155,7 @@ const STATEMENTS: readonly string[] = [
      sequence INTEGER NOT NULL,
      type TEXT NOT NULL,
      payload TEXT NOT NULL,
+     full_payload INTEGER NOT NULL DEFAULT 0,
      duration_ms INTEGER,
      created_at TEXT NOT NULL
    )`,
@@ -162,11 +165,34 @@ const STATEMENTS: readonly string[] = [
 ]
 
 export function createSchema(db: DatabaseSync): void {
-  for (const statement of STATEMENTS) {
-    db.exec(statement)
-  }
-  db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('schemaVersion', ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  ).run(String(SCHEMA_VERSION))
+  transaction(db, () => {
+    for (const statement of STATEMENTS) db.exec(statement)
+    const existing = db.prepare(
+      "SELECT value FROM schema_meta WHERE key = 'schemaVersion'",
+    ).get() as { value: string } | undefined
+    if (existing && existing.value !== '1' && existing.value !== String(SCHEMA_VERSION)) {
+      throw new InkWorldError(
+        `不支持存档版本 ${existing.value}。当前引擎支持版本 1 至 ${SCHEMA_VERSION}，请检查引擎版本。`,
+        'UNSUPPORTED_SCHEMA',
+      )
+    }
+
+    // 旧版本没有标志位，只在迁移时扫描一次。保留原 payload、事件 id 及时间顺序。
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('log_events') WHERE name='full_payload'").get()) {
+      db.exec(`ALTER TABLE log_events ADD COLUMN full_payload INTEGER NOT NULL DEFAULT 0;
+        UPDATE log_events SET full_payload = 1
+        WHERE CASE WHEN json_valid(payload) THEN
+          (type = 'context_assembled' AND json_type(payload, '$.messages') IS NOT NULL)
+          OR (type = 'model_called' AND json_type(payload, '$.prompt') IS NOT NULL)
+        END`)
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_events_full
+      ON log_events (session_id, turn_seq) WHERE full_payload = 1`)
+    if (existing?.value !== String(SCHEMA_VERSION)) {
+      db.prepare(
+        `INSERT INTO schema_meta (key, value) VALUES ('schemaVersion', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).run(String(SCHEMA_VERSION))
+    }
+  })
 }

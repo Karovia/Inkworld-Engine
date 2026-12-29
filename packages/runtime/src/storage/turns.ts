@@ -1,3 +1,4 @@
+import { statement } from './sqlite.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Entity, Fact, LoreEntry, Relation, SessionState, Summary, Turn } from '@inkworld/core'
 import { recordInsert, type WriteContext } from './changes.js'
@@ -7,20 +8,19 @@ export type NewTurn = Omit<Turn, 'id'>
 
 /** 原文永不删除（PRD §4.2），所以 turns 只有插入，没有 update */
 export function insertTurn(context: WriteContext, turn: NewTurn): number {
-  context.db
-    .prepare(
-      `INSERT INTO turns (session_id, seq, role, speaker, content, token_count, created_at)
+  const result = statement(
+    context.db,
+    `INSERT INTO turns (session_id, seq, role, speaker, content, token_count, created_at)
        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
-    )
-    .run(
-      context.sessionId,
-      turn.seq,
-      turn.role,
-      turn.speaker,
-      turn.content,
-      turn.tokenCount,
-    )
-  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  ).run(
+    context.sessionId,
+    turn.seq,
+    turn.role,
+    turn.speaker,
+    turn.content,
+    turn.tokenCount,
+  )
+  const id = Number(result.lastInsertRowid)
   recordInsert(context, 'turns', id, { ...turn })
   return id
 }

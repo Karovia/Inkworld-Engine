@@ -151,3 +151,14 @@ describe('scanTriggers', () => {
     expect(hits).toEqual([])
   })
 })
+
+it('多个匹配共用同一个实体别名时，命中清单互相独立', () => {
+  const entity = makeEntity({ aliases: ['她'] })
+  const a = makeFact({ entityId: entity.id })
+  const b = makeFact({ entityId: entity.id })
+  const result = scanTriggers(visible({ entities: [entity], facts: [a, b] }), {
+    ...options, currentInput: '她',
+  })
+  result[0]!.matchedKeys.push('新增')
+  expect(result[1]?.matchedKeys).toEqual(['她'])
+})

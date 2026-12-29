@@ -1,17 +1,34 @@
-import { getEncoding, type Tiktoken } from 'js-tiktoken'
+import cl100k from 'js-tiktoken/ranks/cl100k_base'
+import { countPiece } from './byte-pairs.js'
 
-/**
- * 首次调用时构造 encoder 并缓存。构造是纯内存计算（词表内联在包里，无文件无网络），
- * 故 countTokens 对相同输入恒返回相同结果，满足内核纯度要求。
- *
- * 之所以惰性而非模块级急切构造：`getEncoding('cl100k_base')` 实测约 133ms、
- * 堆增长约 64MB。index.ts re-export 了本模块，急切构造会让任何 import
- * @inkworld/core 的进程在加载时就付掉这笔代价，哪怕一个 token 都不数。
- */
-let encoding: Tiktoken | undefined
+// 与 js-tiktoken 使用同一份预分词规则。一个匹配项内的 BPE 合并不会跨越匹配边界。
+const pieces = new RegExp(cl100k.pat_str, 'gu')
 
+// 只复用确定的计数，不缓存模型输出。限制条目长度和数量，大文本的切片也不驻留。
+const counts = new Map<string, number>()
+const MAX_ENTRIES = 4096
+const MAX_CHARS = 512
+
+function remember(text: string, count: number): void {
+  if (counts.size >= MAX_ENTRIES) counts.delete(counts.keys().next().value!)
+  counts.set(text, count)
+}
+
+/** cl100k_base 精确计数。把用户输入中的特殊标记按普通文本处理。 */
 export function countTokens(text: string): number {
-  if (text === '') return 0
-  encoding ??= getEncoding('cl100k_base')
-  return encoding.encode(text).length
+  if (!text) return 0
+  const known = counts.get(text)
+  if (known !== undefined) return known
+  let total = 0
+  const cacheable = text.length <= MAX_CHARS
+  for (const [piece] of text.matchAll(pieces)) {
+    let count = counts.get(piece)
+    if (count === undefined) {
+      count = countPiece(piece)
+      if (cacheable) remember(piece, count)
+    }
+    total += count
+  }
+  if (cacheable) remember(text, total)
+  return total
 }

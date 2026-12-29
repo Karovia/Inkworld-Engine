@@ -6,8 +6,8 @@ import type { Summary } from './summary.js'
 
 export const PLAY_MODES = ['ensemble', 'solo'] as const
 /**
- * ensemble = 一个 AI 分饰多角（v1 唯一支持的模式）
- * solo     = 独立演员，按 believedBy 隔离上下文（延后）
+ * ensemble = 一个 AI 分饰多角
+ * solo     = 独立演员，按 believedBy 筛选事实和关系
  */
 export type PlayMode = (typeof PLAY_MODES)[number]
 

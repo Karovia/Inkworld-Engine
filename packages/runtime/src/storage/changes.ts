@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { InkWorldError, type ChangeActor } from '@inkworld/core'
+import { statement } from './sqlite.js'
 
 const MAX_RECORDED_LENGTH = 4096
 
@@ -47,6 +48,16 @@ export interface Page<T> {
   pageSize: number
 }
 
+export function pagination(filter: { page?: number; pageSize?: number }) {
+  const page = filter.page ?? 1
+  const pageSize = filter.pageSize ?? 50
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger((page - 1) * pageSize)) {
+    throw new InkWorldError('page 和 pageSize 需要正整数，偏移量不能超过安全整数范围。', 'INVALID_PAGE')
+  }
+  return { page, pageSize }
+}
+
 /** 超长值存摘要加哈希，防极端情况撑爆存档 */
 function serializeValue(value: unknown): string | null {
   if (value === null || value === undefined) return null
@@ -60,26 +71,25 @@ export function recordChange(
   context: WriteContext,
   entry: { table: string; rowId: number; field: string; before: unknown; after: unknown; op: string },
 ): void {
-  context.db
-    .prepare(
-      `INSERT INTO memory_changes
+  statement(
+    context.db,
+    `INSERT INTO memory_changes
          (session_id, turn_seq, event_id, table_name, row_id, field,
           before_value, after_value, op, actor, reason, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-    )
-    .run(
-      context.sessionId,
-      context.turnSeq,
-      context.eventId,
-      entry.table,
-      entry.rowId,
-      entry.field,
-      serializeValue(entry.before),
-      serializeValue(entry.after),
-      entry.op,
-      context.actor,
-      context.reason,
-    )
+  ).run(
+    context.sessionId,
+    context.turnSeq,
+    context.eventId,
+    entry.table,
+    entry.rowId,
+    entry.field,
+    serializeValue(entry.before),
+    serializeValue(entry.after),
+    entry.op,
+    context.actor,
+    context.reason,
+  )
 }
 
 /** 插入时逐字段记录，before 恒为 null */
@@ -133,8 +143,7 @@ export function listChanges(
   sessionId: number,
   filter: ChangeFilter,
 ): Page<MemoryChange> {
-  const page = filter.page ?? 1
-  const pageSize = filter.pageSize ?? 50
+  const { page, pageSize } = pagination(filter)
 
   const clauses = ['session_id = ?']
   const values: SQLInputValue[] = [sessionId]

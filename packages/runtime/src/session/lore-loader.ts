@@ -75,7 +75,7 @@ export function loadLoreFile(context: WriteContext, path: string): number {
       hard: entry.hard,
       forbid: entry.forbid,
       keys: entry.keys,
-      always: true,
+      always: entry.hard || entry.keys.length === 0,
       position: 'systemTop',
       depth: null,
       order: entry.hard ? 1 : 10,

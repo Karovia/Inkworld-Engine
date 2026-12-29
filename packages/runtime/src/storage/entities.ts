@@ -1,3 +1,4 @@
+import { statement } from './sqlite.js'
 import type { SQLInputValue } from 'node:sqlite'
 import { ENTITY_KINDS, enumError, type Entity } from '@inkworld/core'
 import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
@@ -13,21 +14,20 @@ function assertKind(kind: string): void {
 
 export function insertEntity(context: WriteContext, entity: NewEntity): number {
   assertKind(entity.kind)
-  context.db
-    .prepare(
-      `INSERT INTO entities (session_id, name, kind, aliases, description, pinned,
+  const result = statement(
+    context.db,
+    `INSERT INTO entities (session_id, name, kind, aliases, description, pinned,
          created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
-    )
-    .run(
-      context.sessionId,
-      entity.name,
-      entity.kind,
-      toSqlJson(entity.aliases),
-      entity.description,
-      toSqlBoolean(entity.pinned),
-    )
-  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  ).run(
+    context.sessionId,
+    entity.name,
+    entity.kind,
+    toSqlJson(entity.aliases),
+    entity.description,
+    toSqlBoolean(entity.pinned),
+  )
+  const id = Number(result.lastInsertRowid)
   recordInsert(context, 'entities', id, { ...entity })
   return id
 }

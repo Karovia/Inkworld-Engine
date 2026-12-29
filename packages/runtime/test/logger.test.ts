@@ -246,3 +246,37 @@ describe('保留策略', () => {
     expect(payload.messages).toBeDefined()
   })
 })
+
+describe('增量清理', () => {
+  it('只写一次过期的两条大载荷，切换档位后仍能清理且不丢决策', () => {
+    const full = makeLogger('full', 10)
+    full.record(3, 'context_assembled', { messages: ['大段原文'], dropped: [{ id: 1 }] })
+    full.record(3, 'model_called', { prompt: ['大段原文'], promptTokens: 4 })
+    full.record(3, 'turn_started', { input: '走' })
+    makeLogger('summary').record(3, 'model_called', { prompt: ['不保存'], promptTokens: 5 })
+    const changes = () => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n
+    const before = changes()
+    const reopened = makeLogger('off', 10)
+    reopened.pruneFullPayloads(14)
+    expect(changes() - before).toBe(2)
+    reopened.pruneFullPayloads(200)
+    expect(changes() - before).toBe(2)
+    expect(reopened.listTurn(3).map(e => e.payload)).toEqual([
+      { dropped: [{ id: 1 }] }, { promptTokens: 4 }, { input: '走' }, { promptTokens: 5 },
+    ])
+    full.record(2, 'model_called', { prompt: '迟到的日志' })
+    reopened.pruneFullPayloads(201)
+    expect(reopened.listTurn(2)[0]?.payload).toEqual({})
+  })
+
+  it('降级失败有警告；修复后可重试', () => {
+    const logger = makeLogger('full')
+    logger.record(1, 'model_called', { prompt: '原文' })
+    db.exec("CREATE TRIGGER fail BEFORE UPDATE ON log_events BEGIN SELECT RAISE(ABORT, 'full'); END")
+    logger.pruneFullPayloads(100)
+    expect(logger.listTurn(100)[0]?.type).toBe('warning')
+    db.exec('DROP TRIGGER fail')
+    logger.pruneFullPayloads(101)
+    expect(logger.listTurn(1)[0]?.payload).toEqual({})
+  })
+})

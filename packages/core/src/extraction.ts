@@ -95,7 +95,7 @@ class EntityResolver {
 function quoteExists(state: SessionState, sourceTurn: number, sourceQuote: string): boolean {
   const turn = state.turns.find((candidate) => candidate.seq === sourceTurn)
   if (turn === undefined) return false
-  if (sourceQuote === '') return false
+  if (sourceQuote.trim() === '') return false
   return turn.content.includes(sourceQuote)
 }
 

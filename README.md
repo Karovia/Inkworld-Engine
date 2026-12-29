@@ -1,72 +1,98 @@
 # InkWorld Engine
 
-AI 角色扮演文字游戏的**记忆引擎**。
+[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md)
 
-玩家玩到第 300 句，AI 突然忘了「左臂骨裂」的设定、忘了守卫被骗过、把死掉的角色又写活了——InkWorld 就是为消灭这类事故而生。每一句原文、每一条记忆、每一轮实际递给了模型什么，全部落盘可查、可改、可回滚。
+**给互动小说、角色扮演游戏和多角色对话用的 TypeScript 记忆框架。** 宿主负责界面和模型选择，InkWorld 记录故事、挑选当前需要的上下文，并解释每一条记忆为什么入选。
 
-InkWorld 只管记忆与上下文编排：不管界面，也不绑定任何模型。实现一个 provider 接口（两个方法）即可接入任意大模型。
+旅人是王子，城门口的守卫却以为他是铁匠。把前者写成世界事实，把后者标上 `believedBy: guard`。预览时，守卫视角会得到世界事实和自己的判断，其他角色不会拿到这条主观判断。这样，写到第三百轮，仍然能查清一场误会的来龙去脉。
 
-## 心智模型：导演 / 演员 / 舞台
+## 先运行一个离线故事
 
-- **导演（内核）**——决定这一场递给演员哪几页剧本：世界观、铁律、关键事实、最近的台词。纯函数，断网可测，随时能打印它的决定逐条检查。
-- **演员（模型）**——照着递上来的剧本演。演得不好是演员的问题；递漏了设定是导演的问题。两层分开，出问题时能分清病因。
-- **舞台（SQLite 存档）**——一切发生过的事都在台上留痕：原文永不删除，每条记忆带着「从第几句学来的」，每次改动记着谁改的、改之前是什么。
+使用 Node.js 22.22+ 和 pnpm 9.12。安装依赖后，示例无需模型密钥。Node 可能显示 `node:sqlite` 实验性功能提示。
 
-## 仓库结构
-
-| 目录 | 是什么 |
-|---|---|
-| `packages/core` | 引擎内核。纯函数、零 I/O：上下文拼装（`assemble`）、压缩计划（`planCompression`）、抽取落地与引用校验（`applyExtraction`）、铁律硬拦（`checkHardRules`）。附 28 条纯度守卫测试，机械保证内核不碰文件系统 / 时钟 / 随机数 |
-| `packages/runtime` | SDK 层。SQLite 单文件存档（损坏即拒）、七表读写与字段级变更记录、轮次日志（分档剥离 / 降级必留警告）、`session.turn()` 主循环、读侧 API（分页 / `validAt` 时间点回看 / 关系图）、规则文件加载、快照导出、SillyTavern 世界书导入 |
-| `packages/harness` | 质量验收。500 轮确定性合成会话 + 四条红线指标（未消解矛盾、溯源断裂、黄金召回、误砍必选项）+ full 档日志重放 |
-| `skill/` | Agent skill：写给 AI 编程助手看的说明书（`SKILL.md`）与七个可执行示例，示例纳入 CI 实际执行 |
-
-## 核心特性
-
-- **六步召回管线**：视角与时间点过滤 → 必选池（铁律 / 钉住条目）→ 关键词与实体别名触发 → 近场原文 → 分层摘要 → 按 token 预算分账截断。产出结构化清单（入选理由 / 被砍名单 / 各桶用量），**绝不静默截断**
-- **摘要可重建**：压缩按 token 触发，原文一句不删；摘要只记覆盖区间，随时丢掉重做
-- **引用校验拦幻觉**：抽取器声称的事实必须在指定轮次原文里找得到引用片段，找不到即隔离（不注入、等人工审查）
-- **视角分离**（`believedBy`）：「守卫*认为*你是铁匠」与「你*是*王子」分开存，角色的谎不污染世界真相
-- **矛盾不删旧账**：事实被取代时旧的保留并标记，支撑回忆往事与关系演变时间线
-- **铁律硬拦**：`forbid` 禁则词字面检查，违规回复拦下重生成，超限交宿主决定
-- **可审计**：每次写入逐字段记录 before/after 与改动人；改错了用 `facts.history()` 找回旧值写回即可
-
-## 快速开始
-
-要求：Node ≥ 22.22（`node:sqlite`）、pnpm 9+。
-
-```bash
-pnpm install
+```sh
+pnpm install --frozen-lockfile
 pnpm build
-node --experimental-strip-types skill/examples/01-开一局.ts
+node --experimental-strip-types skill/examples/08-角色视角与预览.ts
 ```
 
-最小使用：
+看到 `InkWorld OK` 即表示两种视角和一次完整对话都通过了断言。
 
 ```ts
-import { InkWorld, EchoProvider } from '@inkworld/runtime'
+import { EchoProvider, InkWorld } from '@inkworld/runtime'
 
 const session = await InkWorld.open({
-  path: './我的故事.db',
-  title: '雨季港城',
-  provider: new EchoProvider(),   // 换成你的 provider 即接入真模型
+  path: ':memory:',
+  provider: new EchoProvider(),
+  historyMode: 'chat',
 })
+try {
+  const guard = session.entities.add({ name: '守卫', kind: 'person' })
+  const traveler = session.entities.add({ name: '旅人', kind: 'person' })
+  session.facts.add({ entityId: traveler, content: '旅人是王子', keys: ['身份'] })
+  session.facts.add({
+    entityId: traveler, content: '旅人是铁匠', keys: ['身份'], believedBy: guard,
+  })
 
-const { reply, violations } = await session.turn('我推开酒馆的门')
+  const input = '旅人的身份是什么？'
+  const options = { viewpointEntityId: guard }
+  const plan = session.preview(input, options)
+  console.log(plan.selected, plan.dropped)
+  const result = await session.turn(input, options)
+  console.log(result.reply, result.violations, result.timings)
+} finally {
+  await session.closeWhenIdle()
+}
 ```
 
-七个示例覆盖完整工作流：开一局 → 写世界观与铁律 → 建实体与事实 → 读记忆与关系图 → 查一轮发生了什么 → 纠正记错的事实 → 导入现成世界书。见 `skill/examples/`，排查手册与 API 一览见 `skill/SKILL.md`。
+`preview` 只读，不消耗模型请求。`EchoProvider` 返回预设文本。使用文件路径可以持久保存故事，重开存档时只加载已有世界，跳过初始数据写入。
+
+## 接入你的应用
+
+1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
+2. 在应用中同时安装两个 `.tgz`。将套件中的整个 `inkworld-engine/` 目录复制到项目的 `.agents/skills/`。可直接向 Codex 提出「用 $inkworld-engine 为这个游戏接入存档，先验证守卫的视角，再接入已有模型」。详见[套件说明](docs/starter.md)。
+3. 参照[示例 10](skill/examples/10-接入聊天模型.ts)，以 `ChatCompletionsProvider` 替换 `EchoProvider`。删除示例中的模拟 `fetch`，传入完整 HTTPS 或本机回环地址、模型名，以及服务端提供的可选密钥。可用 `extractionModel` 单独配置摘要模型。自定义适配器实现 `complete` 与 `summarizeAndExtract`。
+
+## 一轮故事如何发生
+
+| 模块 | 职责 |
+| --- | --- |
+| [Core](packages/core/src) | 纯函数按时间、视角过滤，保留必选项，匹配关键词与别名，组装近期原文和分层摘要，按 token 预算取舍。返回所选内容、命中原因、丢弃记录和用量。 |
+| [Runtime](packages/runtime/src) | `Session` 排队处理回合，`TurnRunner` 编排模型请求、规则检查、提交和压缩。`SessionStore` 增量维护快照，SQLite 负责原文、记忆、日志与字段审计。 |
+| [Harness](packages/harness/src) | 确定性长会话测试检查矛盾、引用、黄金召回与必选项。通过固定的离线模型独立验证引擎行为。 |
+| [Skill](skill/) | 交给编程助手的接入流程和[十个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
+
+- **互动小说**可以在关键选择前调用 `await session.backupTo(newPath)`，生成独立可打开的支线。用 `timeline` 追踪事实和关系的变化。
+- **角色扮演**可以给事实和关系标注认知主体，按视角召回。原文、摘要、世界书和钉住的描述仍然共享。宿主需要单独处理严格保密的剧情。
+- **创作者工具**可以在调用模型前预览计划，用 `session.inspect(result.seq - 1)` 回查上下文，再用 `facts.history` 查看修改人和理由。`log.revert` 只接受最后一次可安全恢复的文本修改。
+- **长对话**保留原文，提取的事实必须引用给定原句。校验不通过的引文会被隔离。字面禁词可以触发重生成，宿主展示前仍需检查 `violations`。
+
+## 两种缓存怎样配合
+
+`session.previewMany([输入一, 输入二], options)` 在同一个快照里比较选项。相同时间点、视角和输入的预览可以直接用于接下来的正式回合。用 `session.previewCacheStats()` 查看命中和淘汰，用 `session.clearPreviewCache()` 主动清空。每个会话默认保留 8 个计划，`previewCacheSize: 0` 关闭复用。不会缓存模型回答。
+
+聊天适配器默认使用 `historyMode: 'prefix'`。常驻系统内容放在易变的关键词记忆和摘要之前，保留原文角色与显式深度插入。若服务支持，可配置不含个人信息的 `promptCacheKey`。每轮的 `usage.cachedPromptTokens` 和 `usage.cacheHitRate` 以模型服务实报为准，缺失或异常的计数显示为 `null`。需要逐块保留原来的排列时请选 `'chat'`。
+
+## 性能与边界
+
+Apple M1、Node 22.22.3、每版独立运行五次。500 轮确定性离线会话中位耗时从 **101.917 秒降到 0.729 秒**，约 **139.7 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
+
+`result.timings` 拆分上下文、模型、提交、压缩和日志耗时。`usage` 覆盖生成阶段，含违规重试的成功响应，摘要调用另计。分词采用 cl100k_base，其他模型的实际计费可能不同。
+
+## 存档与升级
+
+- 升级前先用旧版本关闭存档并保留完整备份。首次打开 v1 存档会事务迁移到 v2。文件数据库启用 WAL，运行中使用 `backupTo`，目标必须是新路径。直接复制主文件可能遗漏尚未合并的写入。
+- 对同一文件优先复用一个会话。遇到 `SESSION_CONFLICT` 时重新读取状态。生成阶段取消不会写入新对话，提交后抽取失败则保留回复，先检查日志再决定如何补救。
+- Chat Completions 适配器默认将历史写为交替角色。已有自定义 provider 保留 `legacy` 模式，可用 `historyMode: 'chat'` 切换。软世界书条目设置关键词后按命中注入，常驻条目请显式设置 `always`。
+- 通过 `inspect` 或 `log.query` 获取解码后的事件。直接查询 SQLite 的调用方使用 `decodeLogPayload(type, payload)` 展开压缩的丢弃清单。即使只记摘要日志，存档也可能含原文和敏感信息。
 
 ## 开发
 
-```bash
-pnpm test            # 全量测试（238 条，含 500 轮合成会话验收，约 3 分钟）
-pnpm typecheck       # tsc --build + 测试文件类型检查
-pnpm test:examples   # 构建并实跑 skill 示例
+```sh
+pnpm check           # 项目与测试类型检查、单元和集成测试
+pnpm test:examples   # 构建并运行全部 Skill 示例
+pnpm benchmark       # 默认三次 500 轮离线实验
+pnpm pack:sdk        # 构建可移植的本地套件
 ```
 
-设计文档（PRD）与 18 个任务的实施计划见 `docs/`。
-
-## 许可证
-
-[MIT](./LICENSE)
+[初始设计](InkWorld_PRD.md) · [历史实施计划](docs/superpowers/) · [MIT 许可证](LICENSE)

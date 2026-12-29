@@ -1,11 +1,10 @@
 /**
- * 演示：撤销一次改错的写入。v1 没有 revert()：正确路径是 facts.history(id) 找到
- * 那次改动的 before 值，再用 facts.update() 写回去——变更历史永远可查，改错不致命。
+ * 演示在人工核对历史后写回正确文本。示例 09 展示受保护的 log.revert。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EchoProvider, InkWorld } from '../../packages/runtime/dist/index.js'
+import { EchoProvider, InkWorld } from '@inkworld/runtime'
 
 const dir = mkdtempSync(join(tmpdir(), 'inkworld-example-'))
 const session = await InkWorld.open({

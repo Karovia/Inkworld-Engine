@@ -1,3 +1,4 @@
+import { statement } from './sqlite.js'
 import type { SQLInputValue } from 'node:sqlite'
 import { INJECT_POSITIONS, enumError, type LoreEntry } from '@inkworld/core'
 import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
@@ -42,14 +43,13 @@ export function insertLore(context: WriteContext, entry: NewLoreEntry): number {
   assertPosition(entry.position)
   const fields = Object.keys(COLUMNS) as (keyof NewLoreEntry)[]
   const placeholders = fields.map(() => '?').join(', ')
-  context.db
-    .prepare(
-      `INSERT INTO lore (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
+  const result = statement(
+    context.db,
+    `INSERT INTO lore (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
        VALUES (?, ${placeholders})`,
-    )
-    .run(context.sessionId, ...fields.map((field) => toSql(field, entry[field])))
+  ).run(context.sessionId, ...fields.map((field) => toSql(field, entry[field])))
 
-  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  const id = Number(result.lastInsertRowid)
   recordInsert(context, 'lore', id, { ...entry })
   return id
 }

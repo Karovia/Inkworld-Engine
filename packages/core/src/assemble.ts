@@ -1,12 +1,13 @@
 import { allocateBudget, type Candidate } from './budget.js'
-import { renderMessages } from './messages.js'
+import { renderChatMessages, renderMessages } from './messages.js'
 import { countTokens } from './tokens.js'
-import { scanTriggers } from './trigger.js'
+import { scanText, TriggerMatcher } from './trigger.js'
 import { filterVisible, type VisibleState } from './visibility.js'
 import type {
   BudgetConfig,
   ContextPlan,
   Entity,
+  HistoryMode,
   PlayMode,
   SessionState,
 } from './types/index.js'
@@ -17,6 +18,7 @@ export interface AssembleOptions {
   viewpointEntityId: number | null
   budget: BudgetConfig
   scanDepth: number
+  historyMode?: HistoryMode
 }
 
 function nameOf(entityById: Map<number, Entity>, entityId: number | null): string | null {
@@ -29,19 +31,25 @@ function collectCandidates(
   input: string,
   options: AssembleOptions,
 ): Candidate[] {
-  const entityById = new Map(visible.entities.map((entity) => [entity.id, entity]))
+  const entityById = new Map<number, Entity>()
   const candidates: Candidate[] = []
 
-  // 第 2 步 必选池：铁律 / 常驻设定 / always 的事实关系 / 钉住的实体
+  // 第 2、3 步：常驻条目直接入池，其他条目按来源隔离匹配（不同表可以同 id）。
+  const matcher = new TriggerMatcher(visible, {
+    atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
+  })
+
   for (const entry of visible.lore) {
+    const matchedKeys = entry.hard || entry.always ? undefined : matcher.match(entry.keys)
+    if (!entry.hard && !entry.always && !matchedKeys) continue
     candidates.push({
       source: 'lore',
       id: entry.id,
       content: entry.content,
       tokenCount: countTokens(entry.content),
       bucket: entry.hard ? 'hardRules' : 'lore',
-      reason: entry.hard ? 'hardRule' : 'always',
-      matchedKeys: [],
+      reason: entry.hard ? 'hardRule' : entry.always ? 'always' : 'keyword',
+      matchedKeys: matchedKeys ?? [],
       position: entry.position,
       depth: entry.depth,
       order: entry.order,
@@ -50,6 +58,7 @@ function collectCandidates(
   }
 
   for (const entity of visible.entities) {
+    entityById.set(entity.id, entity)
     if (!entity.pinned || entity.description === null) continue
     candidates.push({
       source: 'entity',
@@ -66,23 +75,9 @@ function collectCandidates(
     })
   }
 
-  const alwaysFacts = visible.facts.filter((fact) => fact.always)
-  const alwaysRelations = visible.relations.filter((relation) => relation.always)
-
-  // 第 3 步 触发池
-  const hits = scanTriggers(visible, {
-    atSeq: options.atSeq,
-    scanDepth: options.scanDepth,
-    currentInput: input,
-  })
-  const hitByKey = new Map(hits.map((hit) => [`${hit.source}:${hit.id}`, hit.matchedKeys]))
-
-  const triggeredFacts = visible.facts.filter((fact) => hitByKey.has(`fact:${fact.id}`))
-  const triggeredRelations = visible.relations.filter((relation) =>
-    hitByKey.has(`relation:${relation.id}`),
-  )
-
-  for (const fact of [...alwaysFacts, ...triggeredFacts]) {
+  for (const fact of visible.facts) {
+    const matchedKeys = fact.always ? undefined : matcher.match(fact.keys, fact.entityId)
+    if (!fact.always && !matchedKeys) continue
     candidates.push({
       source: 'fact',
       id: fact.id,
@@ -90,7 +85,7 @@ function collectCandidates(
       tokenCount: countTokens(fact.content),
       bucket: 'memory',
       reason: fact.always ? 'always' : 'keyword',
-      matchedKeys: hitByKey.get(`fact:${fact.id}`) ?? [],
+      matchedKeys: matchedKeys ?? [],
       position: fact.position,
       depth: fact.depth,
       order: fact.order,
@@ -98,7 +93,10 @@ function collectCandidates(
     })
   }
 
-  for (const relation of [...alwaysRelations, ...triggeredRelations]) {
+  for (const relation of visible.relations) {
+    const matchedKeys = relation.always ? undefined
+      : matcher.match(relation.keys, relation.fromEntityId, relation.toEntityId)
+    if (!relation.always && !matchedKeys) continue
     candidates.push({
       source: 'relation',
       id: relation.id,
@@ -106,7 +104,7 @@ function collectCandidates(
       tokenCount: countTokens(relation.content),
       bucket: 'memory',
       reason: relation.always ? 'always' : 'keyword',
-      matchedKeys: hitByKey.get(`relation:${relation.id}`) ?? [],
+      matchedKeys: matchedKeys ?? [],
       position: relation.position,
       depth: relation.depth,
       order: relation.order,
@@ -159,12 +157,10 @@ export function assemble(
   options: AssembleOptions,
 ): ContextPlan {
   // 第 1 步
-  const visible = filterVisible(state, {
-    atSeq: options.atSeq,
-    mode: options.mode,
-    viewpointEntityId: options.viewpointEntityId,
-  })
+  return planVisible(filterVisible(state, options), input, options)
+}
 
+function planVisible(visible: VisibleState, input: string, options: AssembleOptions): ContextPlan {
   const candidates = collectCandidates(visible, input, options)
 
   // 第 6 步
@@ -177,6 +173,93 @@ export function assemble(
     selected,
     dropped,
     usage,
-    messages: renderMessages(selected, input),
+    messages: options.historyMode === 'chat' || options.historyMode === 'prefix'
+      ? renderChatMessages(selected, input, visible.turns, options.historyMode === 'prefix')
+      : renderMessages(selected, input),
   }
+}
+
+/**
+ * 同一时刻、同一视角下，输入仅影响命中词集合及最后一条 user 消息。
+ * 按 UTF-16 首单元建立倒排表，仍用 includes 做字面匹配，保留嵌套词和跨行词。
+ * 用整数下标形成无歧义的分组键。只在一次批量调用中存活。
+ */
+function makeSignature(visible: VisibleState) {
+  const words = new Set<string>()
+  for (const entity of visible.entities) {
+    words.add(entity.name)
+    for (const alias of entity.aliases) words.add(alias)
+  }
+  for (const entries of [visible.facts, visible.relations, visible.lore]) {
+    for (const entry of entries) {
+      if (!entry.always) for (const key of entry.keys) words.add(key)
+    }
+  }
+  words.delete('')
+  const keys = Array.from(words)
+  const index = new Map<string, number[]>()
+  keys.forEach((key, id) => {
+    const first = key[0]!
+    const ids = index.get(first)
+    if (ids) ids.push(id)
+    else index.set(first, [id])
+  })
+  return (text: string) => {
+    const seen = new Set<string>()
+    const hits: number[] = []
+    for (let i = 0; i < text.length; i++) {
+      const first = text[i]!
+      const ids = index.get(first)
+      if (!ids || seen.has(first)) continue
+      seen.add(first)
+      for (const id of ids) if (text.includes(keys[id]!)) hits.push(id)
+    }
+    return hits.sort((a, b) => a - b).join(',')
+  }
+}
+
+function copyForInput(plan: ContextPlan, input?: string): ContextPlan {
+  // 每个调用者可以自由修改自己的计划。不要共享任何可变叶子。
+  const messages = plan.messages.map(message => ({ ...message }))
+  if (input !== undefined) messages[messages.length - 1] = { role: 'user', content: input }
+  const { hardRules, recent, memory, summary, lore } = plan.usage
+  return {
+    ...plan,
+    selected: plan.selected.map(item => ({ ...item, matchedKeys: item.matchedKeys.slice() })),
+    dropped: plan.dropped.map(item => ({ ...item })),
+    usage: {
+      hardRules: { ...hardRules }, recent: { ...recent }, memory: { ...memory },
+      summary: { ...summary }, lore: { ...lore },
+    },
+    messages,
+  }
+}
+
+/** 复制上下文计划，保留无穷预算和所有可变叶子的独立性。 */
+export function cloneContextPlan(plan: ContextPlan): ContextPlan {
+  return copyForInput(plan)
+}
+
+/** 比较同一剧情节点下的多个选项，顺序与输入一致，不复用任何生成结果。 */
+export function assembleMany(
+  state: SessionState,
+  inputs: readonly string[],
+  options: AssembleOptions,
+): ContextPlan[] {
+  if (!inputs.length) return []
+  const visible = filterVisible(state, options)
+  if (inputs.length < 8) return inputs.map(input => planVisible(visible, input, options))
+
+  const signature = makeSignature(visible)
+  const plans = new Map<string, ContextPlan>()
+  return inputs.map(input => {
+    const key = signature(scanText(visible, {
+      atSeq: options.atSeq, scanDepth: options.scanDepth, currentInput: input,
+    }))
+    const existing = plans.get(key)
+    if (existing) return copyForInput(existing, input)
+    const plan = planVisible(visible, input, options)
+    plans.set(key, plan)
+    return plan
+  })
 }

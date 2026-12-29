@@ -6,12 +6,10 @@ export interface CompressionConfig {
   summariesPerLevel: number
 }
 
-const IDLE: CompressionPlan = {
-  shouldCompress: false,
-  reason: 'none',
-  turnSeqs: [],
-  sourceSummaryIds: [],
-  targetLevel: 1,
+function idle(): CompressionPlan {
+  return {
+    shouldCompress: false, reason: 'none', turnSeqs: [], sourceSummaryIds: [], targetLevel: 1,
+  }
 }
 
 /** 近场额度。与 assemble 的 recent 桶共用同一个数，见 PRD §5.1 */
@@ -24,9 +22,12 @@ function coveredThrough(summaries: Summary[]): number {
 }
 
 function unmergedAtLevel(summaries: Summary[], level: number): Summary[] {
-  const alreadyMerged = new Set(
-    summaries.flatMap((summary) => (summary.level > level ? summary.sourceSummaryIds : [])),
-  )
+  const alreadyMerged = new Set<number>()
+  for (const summary of summaries) {
+    if (summary.level > level) {
+      for (const id of summary.sourceSummaryIds) alreadyMerged.add(id)
+    }
+  }
   return summaries
     .filter((summary) => summary.level === level && !alreadyMerged.has(summary.id))
     .sort((left, right) => left.coversFromSeq - right.coversFromSeq)
@@ -55,7 +56,7 @@ export function planCompression(
 
   const limit = recentLimit(config.budget)
   let total = uncovered.reduce((sum, turn) => sum + turn.tokenCount, 0)
-  if (total <= limit) return IDLE
+  if (total <= limit) return idle()
 
   // 从最老的往后压，压到剩余部分落回额度内
   const toCompress: number[] = []

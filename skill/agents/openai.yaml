@@ -1,0 +1,4 @@
+interface:
+  display_name: "InkWorld Engine"
+  short_description: "Integrate and verify memory for narrative games"
+  default_prompt: "Use $inkworld-engine to connect persistent story memory to this game and verify recall with an offline provider."

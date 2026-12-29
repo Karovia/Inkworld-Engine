@@ -174,3 +174,20 @@ describe('assemble 的输出契约', () => {
     expect(first).toEqual(second)
   })
 })
+
+describe('世界书按词召回', () => {
+  it('非常驻设定只在命中时参选，记录命中词，并与同 id 事实隔离', () => {
+    const lore = makeLore({ id: 1, keys: ['钟楼'], always: false })
+    const state = makeState({ lore: [lore], facts: [makeFact({ id: 1, keys: ['钟摆'] })] })
+    expect(assemble(state, '下雨了', options).selected).toEqual([])
+    expect(assemble(state, '去钟楼', options).selected).toMatchObject([
+      { source: 'lore', id: 1, reason: 'keyword', matchedKeys: ['钟楼'] },
+    ])
+    expect(assemble(state, '看钟摆', options).selected).toMatchObject([{ source: 'fact', id: 1 }])
+  })
+
+  it('铁律即使误配 always=false 仍然强制入选', () => {
+    const lore = makeLore({ hard: true, always: false, keys: ['不存在'] })
+    expect(assemble(makeState({ lore: [lore] }), '走', options).selected[0]?.reason).toBe('hardRule')
+  })
+})

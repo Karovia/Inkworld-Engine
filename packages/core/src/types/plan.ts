@@ -40,6 +40,9 @@ export interface BucketUsage {
   used: number
 }
 
+export const HISTORY_MODES = ['legacy', 'chat'] as const
+export type HistoryMode = (typeof HISTORY_MODES)[number]
+
 export interface Message {
   role: 'system' | 'user' | 'assistant'
   content: string

@@ -2,9 +2,10 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { rmSync } from 'node:fs'
-import { cpus } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { rmSync, statSync } from 'node:fs'
+import { cpus, tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -31,16 +32,31 @@ function median(values) {
 async function measure() {
   const load = name => import(pathToFileURL(resolve(root, 'packages', name, 'dist/index.js')))
   const { runSyntheticSession, measureQuality, GOLDEN_CASES } = await load('harness')
-  const { loadSessionState } = await load('runtime')
+  const { Session, loadSessionState, decodeLogPayload } = await load('runtime')
   const { countTokens } = await load('core')
   const cold = performance.now()
   countTokens('加载分词器')
   const initMs = performance.now() - cold
+  // 基准在独立子进程中运行。对两版用同一计时器记录逐轮耗时与所有提示词，
+  // 即使日志按保留窗口剥离了旧 prompt，仍能对照每一个实际返回的 plan。
+  const latencies = []
+  const prompts = []
+  const turn = Session.prototype.turn
+  Session.prototype.turn = async function (...args) {
+    const before = performance.now()
+    const result = await turn.apply(this, args)
+    latencies.push(performance.now() - before)
+    prompts.push(result.plan.messages)
+    return result
+  }
   const start = performance.now()
-  const { db, sessionId, path } = await runSyntheticSession(options)
+  const { db: writer, sessionId, path } = await runSyntheticSession(options)
+  writer.close() // 包括 WAL 关闭时的 checkpoint
   const elapsedMs = performance.now() - start
+  const db = new DatabaseSync(path, { readOnly: true })
   try {
     // 完成后独立校验，计时不含哈希、PRAGMA 和质量查询。
+    assert.equal(prompts.length, turns)
     const state = loadSessionState(db, sessionId)
     const digest = createHash('sha256').update(JSON.stringify(state))
     assert.equal(state.currentSeq, turns * 2)
@@ -58,7 +74,8 @@ async function measure() {
         calls++
         if (JSON.parse(payload).prompt) retained++
       }
-      digest.update(JSON.stringify([turn_seq, type, JSON.parse(payload)]))
+      const data = decodeLogPayload ? decodeLogPayload(type, payload) : JSON.parse(payload)
+      digest.update(JSON.stringify([turn_seq, type, data]))
     }
     assert.equal(contexts, turns)
     assert.equal(calls, turns)
@@ -69,9 +86,20 @@ async function measure() {
     assert.deepEqual(quality, {
       unresolvedConflicts: 0, brokenProvenance: 0, goldenHitRate: 1, droppedAlways: 0, missedCases: [],
     })
+    const audit = createHash('sha256')
+    for (const row of db.prepare(`
+      SELECT turn_seq, table_name, row_id, field, before_value, after_value, op, actor, reason
+      FROM memory_changes WHERE session_id = ?
+      ORDER BY turn_seq, table_name, row_id, field, id`).iterate(sessionId)) {
+      audit.update(JSON.stringify(row))
+    }
+    latencies.sort((a, b) => a - b)
     return {
-      initMs, elapsedMs,
+      initMs, elapsedMs, dbBytes: statSync(path).size,
+      p50Ms: median(latencies), p95Ms: latencies[Math.ceil(0.95 * turns) - 1],
       checks: {
+        promptsSha256: createHash('sha256').update(JSON.stringify(prompts)).digest('hex'),
+        auditSha256: audit.digest('hex'),
         contexts, calls, retained, facts: state.facts.length, summaries: state.summaries.length,
         auditRows: db.prepare('SELECT COUNT(*) AS n FROM memory_changes').get().n,
         quality, sha256: digest.digest('hex'),
@@ -79,7 +107,10 @@ async function measure() {
     }
   } finally {
     db.close()
-    rmSync(dirname(path), { recursive: true, force: true })
+    const dir = dirname(resolve(path))
+    assert.equal(dirname(dir), resolve(tmpdir()))
+    assert.match(basename(dir), /^inkworld-harness-/)
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -99,6 +130,8 @@ if (values.worker) {
   console.log(JSON.stringify({
     node: process.version, platform: process.platform, cpu: cpus()[0].model,
     options, runs, initMs: samples.map(s => s.initMs), elapsedMs: samples.map(s => s.elapsedMs),
+    dbBytes: median(samples.map(s => s.dbBytes)),
+    p50Ms: median(samples.map(s => s.p50Ms)), p95Ms: median(samples.map(s => s.p95Ms)),
     medianMs, turnsPerSecond: 1000 * turns / medianMs, checks: samples[0].checks,
   }, null, 2))
 }

@@ -1,7 +1,8 @@
-import type { Extraction, Message, Turn } from '@inkworld/core'
+import type { Extraction, HistoryMode, Message, Summary, Turn } from '@inkworld/core'
 
 export interface ModelRequest {
   messages: Message[]
+  signal?: AbortSignal
 }
 
 export interface ModelResponse {
@@ -9,11 +10,16 @@ export interface ModelResponse {
   promptTokens: number
   completionTokens: number
   model: string
+  /** 本次调用的实际费用；未返回时不臆测价格 */
+  costUsd?: number
 }
 
 export interface ExtractionRequest {
-  /** 要压缩的原文。分层合并时为空，靠 sourceSummaryIds 合并 */
+  signal?: AbortSignal
+  /** 要压缩的原文。分层合并时为空，改用 sourceSummaries */
   turns: Turn[]
+  /** 合并时附带真正的来源摘要，供无状态 provider 使用 */
+  sourceSummaries?: Summary[]
   /** 已有实体名，供抽取器复用而不重复创建 */
   knownEntityNames: string[]
   coversFromSeq: number
@@ -26,6 +32,7 @@ export interface ExtractionRequest {
 
 export interface ModelProvider {
   readonly name: string
+  readonly historyMode?: HistoryMode
   complete(request: ModelRequest): Promise<ModelResponse>
   /** 压缩与抽取合并成一次调用，见 PRD §5.2 */
   summarizeAndExtract(request: ExtractionRequest): Promise<Extraction>

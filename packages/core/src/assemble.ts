@@ -1,5 +1,5 @@
 import { allocateBudget, type Candidate } from './budget.js'
-import { renderMessages } from './messages.js'
+import { renderChatMessages, renderMessages } from './messages.js'
 import { countTokens } from './tokens.js'
 import { scanTriggers } from './trigger.js'
 import { filterVisible, type VisibleState } from './visibility.js'
@@ -7,6 +7,7 @@ import type {
   BudgetConfig,
   ContextPlan,
   Entity,
+  HistoryMode,
   PlayMode,
   SessionState,
 } from './types/index.js'
@@ -17,6 +18,7 @@ export interface AssembleOptions {
   viewpointEntityId: number | null
   budget: BudgetConfig
   scanDepth: number
+  historyMode?: HistoryMode
 }
 
 function nameOf(entityById: Map<number, Entity>, entityId: number | null): string | null {
@@ -173,6 +175,8 @@ export function assemble(
     selected,
     dropped,
     usage,
-    messages: renderMessages(selected, input),
+    messages: options.historyMode === 'chat'
+      ? renderChatMessages(selected, input, visible.turns)
+      : renderMessages(selected, input),
   }
 }

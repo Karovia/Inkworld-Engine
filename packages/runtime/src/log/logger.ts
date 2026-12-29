@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { statement } from '../storage/sqlite.js'
+import { decodeLogPayload } from './payload.js'
 import { stripHeavyFields, type LogLevel } from './levels.js'
 // Page<T> 由 T11 的 storage/changes.ts 定义并导出，不在此重复定义 ——
 // 两个结构相同但独立演化的同名类型迟早会分叉
@@ -139,7 +140,7 @@ export class Logger {
         turnSeq: row.turn_seq as number,
         sequence: row.sequence as number,
         type: row.type as EventType,
-        payload: JSON.parse(row.payload as string) as unknown,
+        payload: decodeLogPayload(row.type as string, row.payload as string),
         durationMs: (row.duration_ms as number | null) ?? null,
         createdAt: row.created_at as string,
       })),

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { assemble, DEFAULT_BUDGET, type BudgetConfig } from '@inkworld/core'
-import { loadSessionState } from '@inkworld/runtime'
+import { decodeLogPayload, loadSessionState } from '@inkworld/runtime'
 import type { GoldenCase } from './golden.js'
 
 export interface QualityMetrics {
@@ -92,9 +92,9 @@ export function measureQuality(
     .prepare(
       `SELECT payload FROM log_events WHERE session_id = ? AND type = 'context_assembled'`,
     )
-    .all(sessionId) as { payload: string }[]
+    .iterate(sessionId) as Iterable<{ payload: string }>
   for (const row of payloadRows) {
-    const payload = JSON.parse(row.payload) as {
+    const payload = decodeLogPayload('context_assembled', row.payload) as {
       dropped?: { reason?: string; bucket?: string }[]
     }
     for (const dropped of payload.dropped ?? []) {

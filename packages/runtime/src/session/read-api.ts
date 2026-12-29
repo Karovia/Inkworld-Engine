@@ -159,7 +159,7 @@ export function graphRelations(
   filter: GraphFilter,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const at = resolveValidAt(db, sessionId, filter.validAt)
-  const live = liveClause(false)
+  const live = 'enabled = 1 AND ' + liveClause(false)
 
   // 收集关系。无 entityId 时取全部；有 entityId 时按 depth 做广度扩展
   const wanted = new Set<number>()
@@ -228,8 +228,8 @@ export function graphRelations(
   if (wanted.size > 0) {
     const placeholders = [...wanted].map(() => '?').join(', ')
     const rows = db
-      .prepare(`SELECT id, name, kind, pinned FROM entities WHERE id IN (${placeholders})`)
-      .all(...wanted) as Record<string, unknown>[]
+      .prepare(`SELECT id, name, kind, pinned FROM entities WHERE session_id = ? AND id IN (${placeholders})`)
+      .all(sessionId, ...wanted) as Record<string, unknown>[]
     for (const row of rows) {
       nodes.push({
         id: row.id as number,

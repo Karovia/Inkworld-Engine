@@ -1,3 +1,4 @@
+import { statement } from './sqlite.js'
 import type { SQLInputValue } from 'node:sqlite'
 import { INJECT_POSITIONS, enumError, type Relation } from '@inkworld/core'
 import { recordInsert, recordUpdate, requireRow, type WriteContext } from './changes.js'
@@ -46,14 +47,13 @@ export function insertRelation(context: WriteContext, relation: NewRelation): nu
   assertPosition(relation.position)
   const fields = Object.keys(COLUMNS) as (keyof NewRelation)[]
   const placeholders = fields.map(() => '?').join(', ')
-  context.db
-    .prepare(
-      `INSERT INTO relations (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
+  const result = statement(
+    context.db,
+    `INSERT INTO relations (session_id, ${fields.map((field) => COLUMNS[field]).join(', ')})
        VALUES (?, ${placeholders})`,
-    )
-    .run(context.sessionId, ...fields.map((field) => toSql(field, relation[field])))
+  ).run(context.sessionId, ...fields.map((field) => toSql(field, relation[field])))
 
-  const { id } = context.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }
+  const id = Number(result.lastInsertRowid)
   recordInsert(context, 'relations', id, { ...relation })
   return id
 }

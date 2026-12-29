@@ -18,9 +18,11 @@
 
 ## 分支预览和缓存
 
-使用 `session.previewMany([输入一, 输入二], { viewpointEntityId })` 并排查看剧情选择。同一快照下，对相同视角和输入调用 `turn` 可复用计划，每次正式回复仍然请求模型。`session.previewCacheStats()` 提供本地命中量，配置 `previewCacheSize: 0` 即可关闭。
+使用 `session.previewMany([输入一, 输入二], { viewpointEntityId })` 并排查看剧情选择。同一快照下，对相同视角和输入调用 `turn` 可复用计划，默认情况下，每次正式回复仍会请求模型。`session.previewCacheStats()` 提供本地命中量，配置 `previewCacheSize: 0` 即可关闭。
 
 聊天适配器默认以 `prefix` 排列常驻内容，临时触发的设定和摘要随后进入系统消息，显式深度位置和聊天角色保留。需要严格保留原来各块顺序时选 `historyMode: 'chat'`。支持路由键的服务可选配 `promptCacheKey`，避免包含个人信息。通过 `result.usage.cachedPromptTokens` 和 `cacheHitRate` 查询服务端报告，null 表示没有可靠数据。
+
+[示例 11](../examples/11-校验后重放.ts) 演示显式重放。固定剧情的回归测试可以把同一用户、同一故事、同一模型实例的 `ReplayCache` 传给需要复用的回合，普通互动保持默认。用同步 `accept` 校验可复用的正文，查看 `replySource` 和 `replayCache.stats()`。正文缓存命中和模型输入 token 的命中率分开计算。退出或更换模型配置时调用 `clear()`。即使拒绝缓存，首次回答仍正常返回，宿主需要自行验证后再展示。
 
 ## 常见问题
 

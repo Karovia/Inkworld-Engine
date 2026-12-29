@@ -49,7 +49,7 @@ try {
 
 ## 接入你的应用
 
-1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
+1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十一个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
 2. 在应用中同时安装两个 `.tgz`。将套件中的整个 `inkworld-engine/` 目录复制到项目的 `.agents/skills/`。可直接向 Codex 提出「用 $inkworld-engine 为这个游戏接入存档，先验证守卫的视角，再接入已有模型」。详见[套件说明](docs/starter.md)。
 3. 参照[示例 10](skill/examples/10-接入聊天模型.ts)，以 `ChatCompletionsProvider` 替换 `EchoProvider`。删除示例中的模拟 `fetch`，传入完整 HTTPS 或本机回环地址、模型名，以及服务端提供的可选密钥。可用 `extractionModel` 单独配置摘要模型。自定义适配器实现 `complete` 与 `summarizeAndExtract`。
 
@@ -60,22 +60,24 @@ try {
 | [Core](packages/core/src) | 纯函数按时间、视角过滤，保留必选项，匹配关键词与别名，组装近期原文和分层摘要，按 token 预算取舍。返回所选内容、命中原因、丢弃记录和用量。 |
 | [Runtime](packages/runtime/src) | `Session` 排队处理回合，`TurnRunner` 编排模型请求、规则检查、提交和压缩。`SessionStore` 增量维护快照，SQLite 负责原文、记忆、日志与字段审计。 |
 | [Harness](packages/harness/src) | 确定性长会话测试检查矛盾、引用、黄金召回与必选项。通过固定的离线模型独立验证引擎行为。 |
-| [Skill](skill/) | 交给编程助手的接入流程和[十个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
+| [Skill](skill/) | 交给编程助手的接入流程和[十一个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
 
 - **互动小说**可以在关键选择前调用 `await session.backupTo(newPath)`，生成独立可打开的支线。用 `timeline` 追踪事实和关系的变化。
 - **角色扮演**可以给事实和关系标注认知主体，按视角召回。原文、摘要、世界书和钉住的描述仍然共享。宿主需要单独处理严格保密的剧情。
 - **创作者工具**可以在调用模型前预览计划，用 `session.inspect(result.seq - 1)` 回查上下文，再用 `facts.history` 查看修改人和理由。`log.revert` 只接受最后一次可安全恢复的文本修改。
 - **长对话**保留原文，提取的事实必须引用给定原句。校验不通过的引文会被隔离。字面禁词可以触发重生成，宿主展示前仍需检查 `violations`。
 
-## 两种缓存怎样配合
+## 预览、前缀和重放
 
-`session.previewMany([输入一, 输入二], options)` 在同一个快照里比较选项。相同时间点、视角和输入的预览可以直接用于接下来的正式回合。用 `session.previewCacheStats()` 查看命中和淘汰，用 `session.clearPreviewCache()` 主动清空。每个会话默认保留 8 个计划，`previewCacheSize: 0` 关闭复用。不会缓存模型回答。
+`session.previewMany([输入一, 输入二], options)` 在同一个快照里比较选项。相同时间点、视角和输入的预览可以直接用于接下来的正式回合。用 `session.previewCacheStats()` 查看命中和淘汰，用 `session.clearPreviewCache()` 主动清空。每个会话默认保留 8 个计划，`previewCacheSize: 0` 关闭复用。预览缓存只保存计划。
 
 聊天适配器默认使用 `historyMode: 'prefix'`。常驻系统内容放在易变的关键词记忆和摘要之前，保留原文角色与显式深度插入。若服务支持，可配置不含个人信息的 `promptCacheKey`。每轮的 `usage.cachedPromptTokens` 和 `usage.cacheHitRate` 以模型服务实报为准，缺失或异常的计数显示为 `null`。需要逐块保留原来的排列时请选 `'chat'`。
 
+如果要重复验证同一剧情，可为同一用户的同一故事创建 `new ReplayCache(provider, { accept })`，只给允许重放的 `turn(input, { replayCache })` 传入它。独立分支的轮次、视角和完整消息必须相同。默认不开启。缓存保留回复正文，换用户或模型配置时清空。命中时 `replySource` 为 `'replay'`，生成请求计数为零，压缩和存档照常执行。校验仅决定复用，显示前仍需检查内容。见[示例 11](skill/examples/11-校验后重放.ts)。
+
 ## 性能与边界
 
-Apple M1、Node 22.22.3、每版独立运行五次。500 轮确定性离线会话中位耗时从 **101.917 秒降到 0.729 秒**，约 **139.7 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
+Apple M1、Node 22.22.3、两个版本交替运行五组。500 轮确定性离线会话中位耗时从 **91.623 秒降到 0.812 秒**，约 **112.8 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
 
 `result.timings` 拆分上下文、模型、提交、压缩和日志耗时。`usage` 覆盖生成阶段，含违规重试的成功响应，摘要调用另计。分词采用 cl100k_base，其他模型的实际计费可能不同。
 

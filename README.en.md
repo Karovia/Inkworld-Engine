@@ -49,7 +49,7 @@ try {
 
 ## Integrate with a host app
 
-1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and ten executable examples.
+1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and eleven executable examples.
 2. Install both tarballs together in your app. For Codex, copy the entire `inkworld-engine/` folder from the kit into your project's `.agents/skills/`. Try “Use $inkworld-engine to add persistent memory to this game. Verify the guard's viewpoint offline before connecting its model.” See the [starter guide](docs/starter.md).
 3. For a Chat Completions endpoint, start with [example 10](skill/examples/10-接入聊天模型.ts). Remove the mock `fetch`, supply a full HTTPS or loopback URL, a model name and an optional server-side API key. Set `extractionModel` for a separate summariser. Other adapters implement `complete` and `summarizeAndExtract`.
 
@@ -60,22 +60,24 @@ try {
 | [Core](packages/core/src) | Pure functions filter by time and perspective, reserve mandatory items, match keywords and aliases, assemble recent dialogue and layered summaries, then apply a token budget. Plans include selected items, reasons, omissions and usage. |
 | [Runtime](packages/runtime/src) | `Session` queues turns. `TurnRunner` coordinates model calls, rule checks, commits and compression. `SessionStore` updates snapshots incrementally. SQLite stores the transcript, memories, logs and field-level audit trail. |
 | [Harness](packages/harness/src) | A deterministic provider drives long sessions. Quality checks cover conflicting facts, provenance, recall and mandatory items. |
-| [Skill](skill/) | Guides a coding agent through integration with [ten examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
+| [Skill](skill/) | Guides a coding agent through integration with [eleven examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
 
 - **Interactive fiction** can fork a save with `await session.backupTo(newPath)` before a choice. Follow changes to facts and relationships on the timeline.
 - **Role-playing games** can scope beliefs on facts and relationships to a character. Dialogue, summaries, lore and pinned descriptions remain shared. Keep private information separate in the host.
 - **Authoring tools** can inspect a plan before generation, examine the context with `session.inspect(result.seq - 1)`, and trace edits with `facts.history`. `log.revert` accepts only the most recent safe text edit.
 - **Long conversations** retain the original dialogue. Extracted facts with invalid quotations are quarantined. Literal forbidden terms may trigger regeneration. Always check `violations` before displaying a reply.
 
-## Two distinct caches
+## Preview plans, provider prefixes and exact replay
 
-Use `session.previewMany([first, second], options)` to compare choices. A matching turn reuses a preview at the same snapshot, time and viewpoint. Read `session.previewCacheStats()` and clear entries with `session.clearPreviewCache()`. Each session retains up to eight plans by default. Set `previewCacheSize: 0` to disable reuse. Every reply still calls the model.
+Use `session.previewMany([first, second], options)` to compare choices. A matching turn reuses a preview at the same snapshot, time and viewpoint. Read `session.previewCacheStats()` and clear entries with `session.clearPreviewCache()`. Each session retains up to eight plans by default. Set `previewCacheSize: 0` to disable reuse. A preview entry holds only a plan.
 
 The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system content comes before keyword matches and summaries. Chat roles and explicit depth injections are preserved. Use an opaque `promptCacheKey` only on services that support it. The service supplies `usage.cachedPromptTokens` and `usage.cacheHitRate`. A missing or invalid report yields `null`. Choose `'chat'` for the original system block order.
 
+For reproducible branch tests, create `new ReplayCache(provider, { accept })` per user and story. Opt in on individual calls with `turn(input, { replayCache })`. Reuse requires the same provider instance, turn number, viewpoint and exact messages. On a hit, `replySource` is `'replay'` and generation counts are zero. Saving and compression still run. Entries contain response text, so clear them on sign-out or configuration changes. Check output before display. The predicate governs reuse only. See [example 11](skill/examples/11-校验后重放.ts).
+
 ## Performance
 
-On an Apple M1 running Node 22.22.3, the median of five independent 500-turn offline runs fell from **101.917 s to 0.729 s**, a **139.7×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+On an Apple M1 running Node 22.22.3, we alternated builds across five pairs of 500-turn offline runs. The median dropped from **91.623 s to 0.812 s**, a **112.8×** speedup. Prompt, final state, key event and audit digests matched across both builds. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 

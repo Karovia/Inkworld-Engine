@@ -176,36 +176,82 @@ export class TurnRunner {
     const usage: TurnResult['usage'] = {
       promptTokens: 0, cachedPromptTokens: 0, cacheHitRate: null, completionTokens: 0, modelCalls: 0, attempts: 0, costUsd: 0,
     }
-    const replay = options.replayCache
-      ? openReplay(options.replayCache, this.provider, state, plan, options.viewpointEntityId ?? null)
-      : undefined
+    let replay: Awaited<ReturnType<typeof openReplay>> | undefined
     let reply = ''
     let violations: Violation[] = []
     const generationStart = performance.now()
+    let commitStart: number
     try {
-      if (replay?.hit) {
-        reply = replay.content
-        usage.cachedPromptTokens = null
-        journal.record(playerSeq, 'rule_checked', { violations, attempt: 0, source: 'replay' })
+      try {
+        if (options.replayCache) {
+          const probe = openReplay(options.replayCache, this.provider, state, plan,
+            options.viewpointEntityId ?? null, timeoutMs, options.signal)
+          replay = probe instanceof Promise ? await probe : probe
+        }
+        if (replay?.hit) {
+          reply = replay.content
+          usage.cachedPromptTokens = null
+          journal.record(playerSeq, 'rule_checked', { violations, attempt: 0, source: 'replay' })
+        }
+        for (let attempt = 0; !replay?.hit && attempt <= this.settings.maxRegenerations; attempt++) {
+          const response = await this.generate(plan, usage, journal, options.signal, timeoutMs)
+          reply = response.content
+          violations = checkHardRules(reply, state.lore)
+          journal.record(playerSeq, 'rule_checked', { violations, attempt })
+          if (violations.length === 0 || attempt === this.settings.maxRegenerations) break
+          journal.record(playerSeq, 'regenerated', { attempt: attempt + 1, violations })
+        }
+        checkCancellation(options.signal)
+      } catch (cause) {
+        journal.warn(playerSeq, '生成中止，未提交原文', {
+          attempts: usage.attempts,
+          code: cause instanceof InkWorldError ? cause.code : 'PROVIDER_FAILURE',
+        })
+        this.store.record(() => journal.flush(this.logger, this.db))
+        throw cause
       }
-      for (let attempt = 0; !replay?.hit && attempt <= this.settings.maxRegenerations; attempt++) {
-        const response = await this.generate(plan, usage, journal, options.signal, timeoutMs)
-        reply = response.content
-        violations = checkHardRules(reply, state.lore)
-        journal.record(playerSeq, 'rule_checked', { violations, attempt })
-        if (violations.length === 0 || attempt === this.settings.maxRegenerations) break
-        journal.record(playerSeq, 'regenerated', { attempt: attempt + 1, violations })
-      }
-      checkCancellation(options.signal)
-    } catch (cause) {
-      journal.warn(playerSeq, '生成中止，未提交原文', {
-        attempts: usage.attempts,
-        code: cause instanceof InkWorldError ? cause.code : 'PROVIDER_FAILURE',
-      })
-      this.store.record(() => journal.flush(this.logger))
-      throw cause
+      commitStart = performance.now()
+      this.commitTurns(state, playerSeq, narratorSeq, input, reply)
+      if (replay && !replay.hit && !violations.length) replay.commit(reply)
+    } finally {
+      // 等待者只依赖已提交并通过校验的原文，摘要与日志仍由每个分支独立处理。
+      if (replay && !replay.hit) replay.release()
     }
-    const commitStart = performance.now()
+    this.cache.clear()
+    journal.record(narratorSeq, 'reply_committed', {
+      reply, violations, ...(replay?.hit ? { source: 'replay' } : {}),
+    })
+    // 仅把已落盘的最终文本交给等待中的界面，废弃的重试或写入失败的草稿不可见。
+    const replySource = replay?.hit ? 'replay' : 'provider'
+    committed?.({ seq: narratorSeq, reply, replySource, violations: violations.map(v => ({ ...v })) })
+    const compressionStart = performance.now()
+    let logStart = 0
+    const flush = (completion?: TurnJournal) => {
+      logStart = performance.now()
+      journal.flush(this.logger, this.db)
+      completion?.flush(this.logger, this.db)
+      this.logger.pruneFullPayloads(narratorSeq)
+    }
+    const stored = await this.maybeCompress(state, journal, options.signal, timeoutMs, flush)
+    if (!stored) {
+      logStart = performance.now()
+      this.store.record(flush)
+    }
+    const end = performance.now()
+    return {
+      seq: narratorSeq, reply, replySource, violations, plan, usage,
+      timings: {
+        contextMs,
+        modelMs: commitStart - generationStart,
+        commitMs: compressionStart - commitStart,
+        compressionMs: logStart - compressionStart,
+        logMs: end - logStart,
+        totalMs: end - start,
+      },
+    }
+  }
+
+  private commitTurns(state: SessionState, playerSeq: number, narratorSeq: number, input: string, reply: string) {
     const turns: NewTurn[] = [
       { seq: playerSeq, role: 'player', speaker: null, content: input, tokenCount: countTokens(input) },
       { seq: narratorSeq, role: 'narrator', speaker: null, content: reply, tokenCount: countTokens(reply) },
@@ -220,33 +266,6 @@ export class TurnRunner {
         .run(narratorSeq, this.sessionId)
       state.currentSeq = narratorSeq
     })
-    this.cache.clear()
-    journal.record(narratorSeq, 'reply_committed', {
-      reply, violations, ...(replay?.hit ? { source: 'replay' } : {}),
-    })
-    // 仅把已落盘的最终文本交给等待中的界面，废弃的重试或写入失败的草稿不可见。
-    const replySource = replay?.hit ? 'replay' : 'provider'
-    committed?.({ seq: narratorSeq, reply, replySource, violations: violations.map(v => ({ ...v })) })
-    const compressionStart = performance.now()
-    await this.maybeCompress(state, journal, options.signal, timeoutMs)
-    const logStart = performance.now()
-    this.store.record(() => {
-      journal.flush(this.logger)
-      this.logger.pruneFullPayloads(narratorSeq)
-    })
-    if (replay && !replay.hit && !violations.length) replay.commit(reply)
-    const end = performance.now()
-    return {
-      seq: narratorSeq, reply, replySource, violations, plan, usage,
-      timings: {
-        contextMs,
-        modelMs: commitStart - generationStart,
-        commitMs: compressionStart - commitStart,
-        compressionMs: logStart - compressionStart,
-        logMs: end - logStart,
-        totalMs: end - start,
-      },
-    }
   }
 
   private async generate(
@@ -305,11 +324,14 @@ export class TurnRunner {
     }
   }
 
-  private async maybeCompress(state: SessionState, journal: TurnJournal, signal: AbortSignal | undefined, timeoutMs: number) {
+  private async maybeCompress(
+    state: SessionState, journal: TurnJournal, signal: AbortSignal | undefined, timeoutMs: number,
+    flush: (completion: TurnJournal) => void,
+  ): Promise<boolean> {
     const atSeq = state.currentSeq
     try {
       const compression = planCompression(state, this.settings)
-      if (!compression.shouldCompress) return
+      if (!compression.shouldCompress) return false
       journal.record(atSeq, 'compression_triggered', compression)
       const request = extractionRequest(state, compression)
       const extraction = await requestWithTimeout(
@@ -319,17 +341,22 @@ export class TurnRunner {
         timeoutMs, signal,
       )
       checkCancellation(signal)
-      this.store.write(state, () => {
-        persistExtraction(state, structuredClone(extraction), request, {
+      const result = structuredClone(extraction)
+      this.store.writeExtraction(state, target => {
+        const completion = new TurnJournal()
+        persistExtraction(target, result, request, {
           db: this.db, sessionId: this.sessionId, turnSeq: atSeq,
           actor: 'extractor', reason: '压缩时抽取', eventId: null,
-        }, journal)
-      })
+        }, completion)
+        return completion
+      }, flush)
+      return true
     } catch (cause) {
       // 原文已经提交。即使本次抽取取消、超时或回滚，也不能让宿主误以为要重发本轮。
       journal.warn(atSeq, '压缩或抽取失败，本轮跳过', {
         code: cause instanceof InkWorldError ? cause.code : 'EXTRACTION_FAILURE',
       })
+      return false
     }
   }
 }

@@ -4,18 +4,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { DEFAULT_BUDGET } from '@inkworld/core'
 import { ChatCompletionsProvider, InkWorld } from '@inkworld/runtime'
+import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' } } })
 const live = values.live === true
-const endpoint = 'https://text.pollinations.ai/openai'
-const model = 'openai-fast'
-if (live) {
-  const catalog = await fetch('https://text.pollinations.ai/models', {
-    redirect: 'error', signal: AbortSignal.timeout(15_000),
-  })
-  assert.ok(catalog.ok && (await catalog.json()).some(m => m.name === model && m.tier === 'anonymous'),
-    'The anonymous model is not available. Stopping before any request.')
-}
+if (live) await verifyAnonymousModel()
 const requests = []
 let cooldownMs = 0
 const provider = new ChatCompletionsProvider({

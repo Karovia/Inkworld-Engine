@@ -153,6 +153,7 @@ export class Logger {
   pruneFullPayloads(currentSeq: number): void {
     const boundary = currentSeq - this.options.fullRetentionTurns
     if (boundary <= 0) return
+    const inTransaction = this.options.db.isTransaction
 
     try {
       // 部分索引只包含尚未剥离的 full 行。换档、重开、跨轮次清理都不需要回扫历史。
@@ -165,6 +166,7 @@ export class Logger {
         WHERE full_payload = 1 AND session_id = ? AND turn_seq < ?`)
         .run(this.options.sessionId, boundary)
     } catch {
+      if (inTransaction && !this.options.db.isTransaction) return
       this.warn(currentSeq, '完整日志清理失败，下次继续尝试', { boundary })
     }
   }

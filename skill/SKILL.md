@@ -13,7 +13,7 @@ Find the host's Node server or desktop process, model adapter and save lifecycle
 ## Connect the SDK
 
 - In the engine checkout run `pnpm install --frozen-lockfile` and `pnpm build`. Use `pnpm pack:sdk` to produce two local packages and this skill in `build/sdk/`.
-- In another application use the project's package manager to install **both** local tarballs from the kit together. For npm use `npm install ./inkworld-core-0.2.0.tgz ./inkworld-runtime-0.2.0.tgz` with paths adjusted to the kit. The package names alone do not imply registry publication.
+- In another application use the project's package manager to install **both** local tarballs from the kit together. For npm use `npm install ./inkworld-core-0.3.0.tgz ./inkworld-runtime-0.3.0.tgz` with paths adjusted to the kit. The package names alone do not imply registry publication.
 - For a standalone check, run `npm install` and `npm start` in the unpacked kit. [Example 08](examples/08-角色视角与预览.ts) asserts that subjective memory stays with the intended character. The examples import the installed SDK, so run them from the engine checkout, the kit, or a copy inside the host project.
 
 ## Build the first interaction
@@ -52,6 +52,7 @@ For a persistent story, allocate one file and one session per save. Seed entitie
 | Connect a model | [10](examples/10-接入聊天模型.ts) supplies an offline transport. Remove the fake fetch for a real Chat Completions endpoint or implement `complete` and `summarizeAndExtract`. |
 | Test exact branch replay | [11](examples/11-校验后重放.ts) scopes replay to an explicit provider and checks the result source. |
 | Show a committed reply early | [12](examples/12-先读回复再等摘要.ts) exposes final checked text before waiting for summary work. |
+| Test identical branches at the same time | [13](examples/13-并发复用相同分支.ts) shares one approved generation across independent saves. |
 
 ## Reduce UI latency
 
@@ -66,6 +67,8 @@ Call `session.previewMany(inputs, { viewpointEntityId })` to compare choices at 
 The Chat Completions adapter defaults to `historyMode: 'prefix'`. Stable system blocks precede conditional lore and summaries. Explicit depth injections and chat roles stay in place. Choose `'chat'` for original system block order, or `'legacy'` for older adapters. If the service supports it, pass an opaque `promptCacheKey` to the provider. Keep keys scoped to one app and tenant. Read `result.usage.cachedPromptTokens` and `cacheHitRate` from the model service. A null value means the service did not supply usable measurements. Keep local preview hits separate.
 
 Reserve `ReplayCache` for explicitly repeatable work such as testing a story branch from a fixed save. Pass it to individual turns. Use one instance per provider, user and story. Require a pure synchronous `accept` predicate to check curated text or a response schema when appropriate. A rejection bypasses reuse. Always validate before display. Compare `replySource`, `usage.modelCalls` and `replayCache.stats()` separately from provider token counts. Clear cached text on logout and whenever model settings change.
+
+Use `coalesce: true` only for simultaneous, identical branches in the same trust domain. Prepare each copy first. A waiting branch validates the committed reply against its own rules and writes its own log. Handle `REPLAY_UNAVAILABLE`, `REPLAY_CLEARED` and `REPLAY_CAPACITY` explicitly. Avoid automatically retrying an entire group. A timeout or cancellation on a waiting branch leaves the original request running.
 
 ## Verify before handing off
 

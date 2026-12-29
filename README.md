@@ -1,6 +1,8 @@
 # InkWorld Engine
 
-[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md)
+[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md) · [架构指南](docs/architecture.md)
+
+[发布页](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh) · [3 分钟介绍](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#film) · [SDK 0.3.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#start)
 
 **给互动小说、角色扮演游戏和多角色对话用的 TypeScript 记忆框架。** 宿主负责界面和模型选择，InkWorld 记录故事、挑选当前需要的上下文，并解释每一条记忆为什么入选。
 
@@ -49,7 +51,7 @@ try {
 
 ## 接入你的应用
 
-1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十二个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
+1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十三个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
 2. 在应用中同时安装两个 `.tgz`。将套件中的整个 `inkworld-engine/` 目录复制到项目的 `.agents/skills/`。可直接向 Codex 提出「用 $inkworld-engine 为这个游戏接入存档，先验证守卫的视角，再接入已有模型」。详见[套件说明](docs/starter.md)。
 3. 参照[示例 10](skill/examples/10-接入聊天模型.ts)，以 `ChatCompletionsProvider` 替换 `EchoProvider`。删除示例中的模拟 `fetch`，传入完整 HTTPS 或本机回环地址、模型名，以及服务端提供的可选密钥。可用 `extractionModel` 单独配置摘要模型。自定义适配器实现 `complete` 与 `summarizeAndExtract`。
 
@@ -60,7 +62,7 @@ try {
 | [Core](packages/core/src) | 纯函数按时间、视角过滤，保留必选项，匹配关键词与别名，组装近期原文和分层摘要，按 token 预算取舍。返回所选内容、命中原因、丢弃记录和用量。 |
 | [Runtime](packages/runtime/src) | `Session` 排队处理回合，`TurnRunner` 编排模型请求、规则检查、提交和压缩。`SessionStore` 增量维护快照，SQLite 负责原文、记忆、日志与字段审计。 |
 | [Harness](packages/harness/src) | 确定性长会话测试检查矛盾、引用、黄金召回与必选项。用固定种子的合成数据独立验证引擎行为。 |
-| [Skill](skill/) | 交给编程助手的接入流程和[十二个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
+| [Skill](skill/) | 交给编程助手的接入流程和[十三个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
 
 - **互动小说**可以在关键选择前调用 `await session.backupTo(newPath)`，生成独立可打开的支线。用 `timeline` 追踪事实和关系的变化。
 - **角色扮演**可以给事实和关系标注认知主体，按视角召回。原文、摘要、世界书和钉住的描述仍然共享。宿主需要单独处理严格保密的剧情。
@@ -91,9 +93,13 @@ console.log(result.timings.compressionMs)
 
 如果要重复验证同一剧情，可为同一用户的同一故事创建 `new ReplayCache(provider, { accept })`，只给允许重放的 `turn(input, { replayCache })` 传入它。独立分支的轮次、视角和完整消息必须相同。默认不开启。缓存保留回复正文，换用户或模型配置时清空。命中时 `replySource` 为 `'replay'`，生成请求计数为零，压缩和存档照常执行。校验仅决定复用，显示前仍需检查内容。见[示例 11](skill/examples/11-校验后重放.ts)。
 
+多个独立存档要同时验证同一个选择时，可显式传入 `new ReplayCache(provider, { accept, coalesce: true })`。等待者在首个分支提交后重查规则，再各自保存。一次[免费在线测试](docs/benchmarks/coalesce-online.json)里，8 份存档共用 1 次生成，全部答对。这个优化只适用于相同分支。[示例 13](skill/examples/13-并发复用相同分支.ts) 展示了独立提交和请求计数。
+
 ## 性能与边界
 
-Apple M1、Node 22.22.3、两个版本交替运行五组。500 轮确定性离线会话中位耗时从 **101.342 秒降到 0.892 秒**，约 **113.6 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。负载变化后，[发布版五组复测](docs/benchmarks/paired-release.json)得到 **96.5 倍**，结果校验摘要不变。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
+[SDK 0.3.0 与原版的最近五组对照](docs/benchmarks/paired-0.3.0.json)用同一套 500 轮脚本测得 **184.422 秒 → 1.743 秒，105.8 倍**。两版都保留完整日志和每轮生成，未启用回复重放。不同负载下的结果见下文。长会话另行对照 0.2.0，3,510 份上下文计划逐项相同。[架构与存档升级](docs/architecture.md)。
+
+介绍短片引用了早先的测量。Apple M1、Node 22.22.3，两个版本交替运行五组，500 轮确定性离线会话中位耗时从 **101.342 秒降到 0.892 秒**，约 **113.6 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。负载变化后，[发布版五组复测](docs/benchmarks/paired-release.json)得到 **96.5 倍**，结果校验摘要不变。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
 
 `result.timings` 拆分上下文、模型、提交、压缩和日志耗时。`usage` 覆盖生成阶段，含违规重试的成功响应，摘要调用另计。分词采用 cl100k_base，其他模型的实际计费可能不同。
 

@@ -7,14 +7,14 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { ChatCompletionsProvider, InkWorld, ReplayCache } from '@inkworld/runtime'
+import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' }, verified: { type: 'boolean' } } })
 const verified = !!values.verified
 const live = values.live === true
+if (live) await verifyAnonymousModel()
 const root = mkdtempSync(join(tmpdir(), 'inkworld-replay-'))
 const edition = live ? randomUUID().slice(0, 8) : 'dry-run'
-const model = 'openai-fast'
-const endpoint = 'https://text.pollinations.ai/openai'
 const report = { live, verified, endpoint, model, edition, samples: [] }
 let requests = 0
 let lastEnd = 0

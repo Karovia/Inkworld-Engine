@@ -18,10 +18,10 @@ import { insertSummary } from '../storage/summaries.js'
 export function extractionRequest(state: SessionState, plan: CompressionPlan): ExtractionRequest {
   const seqs = new Set(plan.turnSeqs)
   const ids = new Set(plan.sourceSummaryIds)
-  const turns = state.turns.filter(turn => seqs.has(turn.seq)).map(turn => ({ ...turn }))
-  const sourceSummaries = state.summaries
+  const turns = seqs.size ? state.turns.filter(turn => seqs.has(turn.seq)).map(turn => ({ ...turn })) : []
+  const sourceSummaries = ids.size ? state.summaries
     .filter(summary => ids.has(summary.id))
-    .map(summary => ({ ...summary, sourceSummaryIds: [...summary.sourceSummaryIds] }))
+    .map(summary => ({ ...summary, sourceSummaryIds: [...summary.sourceSummaryIds] })) : []
   const coversFromSeq = turns[0]?.seq ?? sourceSummaries.reduce(
     (min, summary) => Math.min(min, summary.coversFromSeq), Infinity,
   )

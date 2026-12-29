@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EchoProvider, InkWorld } from '../../packages/runtime/dist/index.js'
+import { EchoProvider, InkWorld } from '@inkworld/runtime'
 
 const dir = mkdtempSync(join(tmpdir(), 'inkworld-example-'))
 const session = await InkWorld.open({

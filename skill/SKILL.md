@@ -1,109 +1,59 @@
-# InkWorld Agent Skill
+---
+name: inkworld-engine
+description: Integrate or debug InkWorld memory, context planning, character viewpoints and SQLite saves in Node.js narrative games. 用于在角色扮演、互动小说和多角色对话中接入 InkWorld 引擎及排查记忆召回。
+---
 
-InkWorld 是一个 AI 角色扮演文字游戏的**记忆引擎** SDK。它管记忆、拼上下文、校验铁律；
-它**不管**界面，也**不替你选模型**——你实现一个 provider 接口接上任意模型，其余交给它。
+# InkWorld Engine
 
-## 什么时候用它
+中文项目参见[中文集成指南](references/zh-CN.md)，含角色视角、在线备份和故障排查。
 
-玩家玩到第 300 句，AI 突然忘了「左臂骨裂」的设定、忘了守卫被骗过、把死了的角色又写活了。
-InkWorld 就是为消灭这类事故而生：每一句原文、每一条记忆、每一轮实际递给了模型什么，
-全部落盘可查、可改、可回滚。
+Find the host's Node server or desktop process, model adapter and save lifecycle. Keep the host UI and model choice intact. Use Node 22.22+ with ESM. Keep SQLite, API keys and provider calls on the host side.
 
-## 心智模型：导演 / 演员 / 舞台
+## Connect the SDK
 
-向非技术的人解释时用这个比喻：
+- In the engine checkout run `pnpm install --frozen-lockfile` and `pnpm build`. Use `pnpm pack:sdk` to produce two local packages and this skill in `build/sdk/`.
+- In another application use the project's package manager to install **both** local tarballs from the kit together. For npm use `npm install ./inkworld-core-0.1.0.tgz ./inkworld-runtime-0.1.0.tgz` with paths adjusted to the kit. The package names alone do not imply registry publication.
+- For a standalone check, run `npm install` and `npm start` in the unpacked kit. [Example 08](examples/08-角色视角与预览.ts) asserts that subjective memory stays with the intended character. The examples import the installed SDK, so run them from the engine checkout, the kit, or a copy inside the host project.
 
-- **导演（内核 `@inkworld/core`）**——决定这一场递给演员哪几页剧本：世界观、铁律、
-  关键事实、最近的台词。导演是纯函数，不联网、不花钱，你可以在任何时候打印它的决定逐条检查。
-- **演员（模型，通过 provider 接入）**——照着递上来的剧本演。演得好不好是演员的事；
-  递漏了设定是导演的事。两层分开，出问题时能分清病因。
-- **舞台（SQLite 存档，一局一个文件）**——一切发生过的事都在台上留痕：原文永不删除，
-  每条记忆带着「从第几句学来的」，每次改动记着谁改的、改之前是什么。
+## Build the first interaction
 
-## 典型搭建流程
+```ts
+import { EchoProvider, InkWorld } from '@inkworld/runtime'
 
-```
-1. 开一局            InkWorld.open({ path, provider })          → 示例 01
-2. 载入规则文件      session.lore.load('./世界观.md')            → 示例 02
-3. 建实体与事实      session.entities.add / facts.add           → 示例 03
-4. 跑一轮            await session.turn('我推开门')              → 示例 01
-5. 查一轮发生了什么  session.inspect(seq)、session.log.query    → 示例 05
-6. 读取与纠错        session.facts.query / facts.history        → 示例 04、06
-7. 导入现成世界书    importSillyTavernLorebook                  → 示例 07
-```
-
-## 公开 API 一览
-
-| API | 一句话说明 | 示例 |
-|---|---|---|
-| `InkWorld.open(options)` | 打开（或新建）一局存档 | 01 |
-| `session.turn(input)` | 跑一轮：拼上下文 → 调模型 → 查铁律 → 存原文 → 该压缩时压缩 | 01 |
-| `session.lore.load(path)` | 载入 Markdown 规则文件（铁律必须带 forbid） | 02 |
-| `session.lore.add(entry)` | 手工加一条设定 | 02 |
-| `session.entities.add({name, kind, aliases})` | 建实体；aliases 承担关键词命中 | 03 |
-| `session.entities.pin(id, description)` | 钉住实体：设定每轮必给 | 03 |
-| `session.facts.add(fact)` | 记一条事实（状态、属性） | 03 |
-| `session.relations.add(relation)` | 记一条关系（从谁 → 到谁 → 什么关系） | 03 |
-| `session.facts.query({entityId, validAt, ...})` | 查事实列表，支持按时间点回看 | 04 |
-| `session.relations.graph({entityId, depth})` | 关系图，返回 nodes + edges 直接画 | 04 |
-| `session.timeline({entityId})` | 记忆演变时间线（她怎么从信任变恨） | 04 |
-| `session.turns.range({fromSeq, toSeq})` | 原文回看 | 04 |
-| `session.facts.history(factId)` | 单条记忆的完整修改史，含旧值与改动人 | 06 |
-| `session.inspect(seq)` | 某一轮的完整事件流 | 05 |
-| `session.log.query({type, minDurationMs})` | 查日志（慢事件、警告） | 05 |
-| `session.facts.update(id, patch, {actor, reason})` | 改记忆（变更历史自动记录） | 06 |
-| `session.facts.disable(id)` | 软关闭一条记忆（不删只停用） | 06 |
-| `exportSnapshot(db, sessionId)` | 全量快照导出（JSON） | — |
-| `renderSnapshotMarkdown(snapshot)` | 人类可读的快照（Markdown） | — |
-| `importSillyTavernLorebook(context, json)` | 导入 SillyTavern 世界书 | 07 |
-| `assemble / planCompression / applyExtraction / checkHardRules` | 内核四函数（纯函数，断网可测） | — |
-
-## 常见错误与处置
-
-**铁律缺 `forbid` 被拒载入。** 铁律靠字面禁则词硬拦，没有 forbid 的铁律拦不住任何东西。
-报错自带修法，照抄即可：
-
-```
-- 本世界没有火器 <!-- forbid: 枪, 手枪, 子弹 -->
+const session = await InkWorld.open({ path: ':memory:', provider: new EchoProvider() })
+try {
+  const guard = session.entities.add({ name: '守卫', kind: 'person', aliases: ['看门人'] })
+  session.facts.add({ entityId: guard, content: '左臂受伤', keys: ['伤势'] })
+  const plan = session.preview('看门人的伤势如何？')
+  if (!plan.selected.some(item => item.source === 'fact')) throw new Error('Missing fact')
+  const result = await session.turn('看门人的伤势如何？')
+  console.log(result.reply, result.violations)
+} finally {
+  await session.closeWhenIdle()
+}
 ```
 
-**枚举传错（kind / position / confidence）。** 报错会列出全部合法值。比如 `kind` 只接受
-`person / place / item / org / concept`，传 `character` 会被告知「想描述人物请用 person」。
-照抄报错里的合法值即可，不要瞎猜。
+For a persistent story, allocate one file and one session per save. Seed entities and lore once when creating it. Reopening a save loads its data. Calling `add` again can duplicate lore or fail on unique names. Close on host shutdown. Use `await session.backupTo(newPath)` for a complete independent copy while WAL is active.
 
-**更新不存在的条目被拒绝。** `facts.update(999, ...)` 会报「读不到现值，拒绝写入」——
-这是 fail-safe：读不到现值就无法记录变更历史的 before。处置：先 `facts.query` 拿到真实 id。
+## Choose the integration
 
-**存档损坏拒绝打开。** 引擎不做「尽力恢复」——读出半个错乱的世界比打不开更糟。
-处置：从备份或 `exportSnapshot` 的快照重建，不要试图手工修 db 文件。
+| Task | API and example |
+| --- | --- |
+| Start offline | [01](examples/01-开一局.ts) uses a deterministic EchoProvider. It returns scripted text. |
+| Enforce a literal rule | [02](examples/02-写世界观与铁律.ts) uses `lore.load`. Hard rules require nonempty `forbid`. Nonconstant soft lore uses literal keys. |
+| Add entities, facts and directed relations | [03](examples/03-手工建实体与事实.ts) shows the full fields. For simple facts only `entityId` and `content` are required. |
+| Inspect the state | [04](examples/04-读取记忆与关系图.ts) covers `facts.query`, `relations.graph`, `timeline`, `turns.range` and snapshot export. |
+| Trace a turn | [05](examples/05-查一轮到底发生了什么.ts) uses `inspect` and `log.query`. A completed turn returns the narrator sequence. Look up `result.seq - 1` for context and model calls. |
+| Correct a record | [06](examples/06-纠正记错的事实.ts) reads `facts.history` with before/after values. Include actor and reason on updates. |
+| Import a world book | [07](examples/07-导入现成世界书.ts) uses `lore.importSillyTavern`. Inspect warnings for ignored fields. |
+| Limit subjective knowledge | [08](examples/08-角色视角与预览.ts) uses `preview` and `turn` with `viewpointEntityId`. Only beliefs on facts and relations are filtered. Dialogue, summaries, rules and pinned descriptions are shared. |
+| Fork or undo | [09](examples/09-分岔路与撤销.ts) backs up a save and reverts the latest content edit. If `REVERT_UNSAFE` occurs, inspect later changes before making a correction. |
+| Connect a model | [10](examples/10-接入聊天模型.ts) supplies an offline transport. Remove the fake fetch for a real Chat Completions endpoint or implement `complete` and `summarizeAndExtract`. |
 
-**「AI 好像忘了设定」的排查路径。** 按顺序走：
+## Verify before handing off
 
-1. `session.inspect(seq)` 看那轮的 `context_assembled`——先确认设定**在不在候选池**；
-2. 不在候选池 → 是**召回问题**：检查那条记忆的 `keys` 与实体的 `aliases` 是否覆盖了
-   玩家实际的措辞（关键词召回认字面，不认指代）；
-3. 在候选池但出现在 `dropped` 里 → 是**预算问题**：调小该条目的 `order`（先注入）
-   或设 `always: true`（必选池，永不砍）。
-
-**怎么撤销一次改错的写入。** v1 没有 `revert()`。替代路径：`facts.history(id)` 找到那次
-改动的 `before` 值，再 `facts.update()` 写回去。完整演示见示例 `06-纠正记错的事实.ts`。
-原文永不删除、变更历史全量留存，所以任何改错都可以手工复原。
-
-## 已知局限（v1）
-
-- **关键词召回对指代无能**：玩家说「她受伤了吗」，若「她」不在任何 aliases 里，召回不到。
-  语义召回（向量）是延后项。
-- **抽取幻觉无法根治**，只能拦截：抽取器声称的原文引用必须在指定轮次里真实存在，
-  否则该条被隔离（`enabled=false`、`confidence=low`），人工审查后可放行。
-- **铁律只拦字面**：「本世界没有火器」能拦「枪」，拦不住「会喷火的铁器」。
-  语义级校验需要额外一次模型调用，属延后项。
-
-## 运行示例
-
-```bash
-pnpm install
-pnpm build
-node --experimental-strip-types skill/examples/01-开一局.ts
-```
-
-需要 Node >= 22.22（`node:sqlite`）。示例全部用临时目录，跑完自动清理。
+- Assert the expected memory id, `matchedKeys`, and role in a preview. An absent candidate points to keys, visibility or validity. A record in `dropped` points to its priority or bucket. Lower `order` wins. Use `always` sparingly.
+- Check `result.violations` before displaying a reply. At the regeneration limit the engine commits and returns the reply with violations. The host decides what to show.
+- `turn` queues on one session. Re-read after `SESSION_CONFLICT`. A canceled generation leaves the dialogue uncommitted. A failure during extraction after commitment preserves the reply and records a warning. Avoid resending that turn.
+- For real adapters, test a small token budget that forces extraction. Return the requested coverage and source ids. Fact quotes must occur in the supplied turns. Bad quotes are quarantined. Merges receive `sourceSummaries`.
+- Verify save, close and reopen on a temporary file. Request full logging only when needed. Summary logs still contain dialogue and selected memory. Keep private saves and credentials out of commits and issues.

@@ -1,8 +1,8 @@
 {
   "name": "@inkworld/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "dependencies": {
     "js-tiktoken": "1.0.21"
   },
@@ -12,5 +12,16 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     }
+  },
+  "types": "./dist/index.d.ts",
+  "description": "Pure context planning, memory extraction and rule checks for narrative AI.",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Karovia/Inkworld-Engine.git",
+    "directory": "packages/core"
   }
 }

@@ -1,11 +1,11 @@
 /**
  * 演示：读侧 API——事实列表、关系图（看板直接画）、时间线、原文回看。
- * 全部支持 validAt 按时间点回看：默认「现在」，传了就回到那个时刻。
+ * 事实与关系图按 validAt 回看；时间线与原文使用起止句号。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EchoProvider, InkWorld, exportSnapshot, renderSnapshotMarkdown } from '../../packages/runtime/dist/index.js'
+import { EchoProvider, InkWorld, exportSnapshot, renderSnapshotMarkdown } from '@inkworld/runtime'
 
 const dir = mkdtempSync(join(tmpdir(), 'inkworld-example-'))
 const session = await InkWorld.open({

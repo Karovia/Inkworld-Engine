@@ -10,7 +10,7 @@ import type { ModelProvider } from '../provider/types.js'
 import { listChanges, type ChangeFilter } from '../storage/changes.js'
 import { closeDatabase, openDatabase } from '../storage/database.js'
 import { transaction } from '../storage/sqlite.js'
-import { backupTo } from './backup.js'
+import { backupTo, type BackupOptions } from './backup.js'
 import { revert } from './revert.js'
 import { exportSnapshot } from './export.js'
 import { memoryApi, type WriteOptions } from './memory.js'
@@ -133,8 +133,9 @@ export class Session {
   }
 
   /** 与 turn 共用队列，可在两个剧情选择之间保留一份可独立打开的存档。 */
-  backupTo(destination: string): Promise<void> {
-    return this.enqueue(() => backupTo(this.db, destination))
+  backupTo(destination: string, options: BackupOptions = {}): Promise<void> {
+    const { schemaVersion } = options
+    return this.enqueue(() => backupTo(this.db, destination, schemaVersion))
   }
 
   private async enqueue<T>(task: () => Promise<T>): Promise<T> {

@@ -1,0 +1,129 @@
+{
+  "commits": {
+    "baseline": "9c40a6a3df4461aab439469901b60eccbc27fbbf",
+    "candidate": "a1b98daab819024dbb770b67af04f697b589ed3d"
+  },
+  "node": "v22.22.3",
+  "cpu": "Apple M1",
+  "platform": "darwin",
+  "turns": 500,
+  "pairs": 5,
+  "samples": [
+    {
+      "pair": 1,
+      "name": "baseline",
+      "elapsedMs": 218780.957166,
+      "initMs": 836.792375,
+      "dbBytes": 47460352,
+      "p50Ms": 397.6981670000023,
+      "p95Ms": 889.5238749999844
+    },
+    {
+      "pair": 1,
+      "name": "candidate",
+      "elapsedMs": 1897.7735420000001,
+      "initMs": 95.36545899999999,
+      "dbBytes": 8216576,
+      "p50Ms": 2.897103999999956,
+      "p95Ms": 6.295166999999992
+    },
+    {
+      "pair": 2,
+      "name": "candidate",
+      "elapsedMs": 2102.597833,
+      "initMs": 98.76341599999999,
+      "dbBytes": 8216576,
+      "p50Ms": 2.9413960000000543,
+      "p95Ms": 7.775624999999991
+    },
+    {
+      "pair": 2,
+      "name": "baseline",
+      "elapsedMs": 281313.052834,
+      "initMs": 477.7104999999999,
+      "dbBytes": 47460352,
+      "p50Ms": 511.0233540000045,
+      "p95Ms": 1324.123833000005
+    },
+    {
+      "pair": 3,
+      "name": "baseline",
+      "elapsedMs": 216222.027916,
+      "initMs": 318.974375,
+      "dbBytes": 47460352,
+      "p50Ms": 358.26368699999875,
+      "p95Ms": 1023.5460410000233
+    },
+    {
+      "pair": 3,
+      "name": "candidate",
+      "elapsedMs": 2574.305167,
+      "initMs": 145.36708299999998,
+      "dbBytes": 8216576,
+      "p50Ms": 3.6067505000000324,
+      "p95Ms": 10.467125000000124
+    },
+    {
+      "pair": 4,
+      "name": "candidate",
+      "elapsedMs": 2292.550583,
+      "initMs": 93.48704200000003,
+      "dbBytes": 8216576,
+      "p50Ms": 3.1338329999999246,
+      "p95Ms": 9.55920900000001
+    },
+    {
+      "pair": 4,
+      "name": "baseline",
+      "elapsedMs": 224352.38937500003,
+      "initMs": 396.016875,
+      "dbBytes": 47460352,
+      "p50Ms": 400.2792499999996,
+      "p95Ms": 1114.3187500000058
+    },
+    {
+      "pair": 5,
+      "name": "baseline",
+      "elapsedMs": 178249.432542,
+      "initMs": 607.116292,
+      "dbBytes": 47460352,
+      "p50Ms": 283.56308349999745,
+      "p95Ms": 799.457207999978
+    },
+    {
+      "pair": 5,
+      "name": "candidate",
+      "elapsedMs": 1403.640292,
+      "initMs": 72.176709,
+      "dbBytes": 8216576,
+      "p50Ms": 2.052603999999974,
+      "p95Ms": 5.09616700000015
+    }
+  ],
+  "baselineMs": 218780.957166,
+  "candidateMs": 2102.597833,
+  "speedup": 104.05268840872054,
+  "checks": {
+    "promptsSha256": "57fe30f392dc5cf703497d5afa4a6c5894759dc8d8aa3daa049fcff2a5cb72cc",
+    "auditSha256": "0e230aa81eb262705cdc8b342c04e5d1aa9a628cf259d19a23ef25e06da95b8b",
+    "contexts": 500,
+    "calls": 500,
+    "retained": 10,
+    "facts": 404,
+    "summaries": 490,
+    "auditRows": 14080,
+    "quality": {
+      "unresolvedConflicts": 0,
+      "brokenProvenance": 0,
+      "goldenHitRate": 1,
+      "droppedAlways": 0,
+      "missedCases": []
+    },
+    "sha256": "a2a53fa4ae8c460f0c7cfc33abc30beb6abf9528635f39ef94cd2625be2a426b"
+  },
+  "publishedCandidate": {
+    "commit": "df0d36e9cd7eba141bca9d5cf16e3f3ad8ab377c",
+    "tree": "127515c4089a5d459ced6f4021e53ebd64c4325b",
+    "note": "The measured and published commits have identical Git trees. Only private email metadata and parent commit IDs changed before publication."
+  }
+}

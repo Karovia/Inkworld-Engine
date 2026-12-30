@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ChatCompletionsProvider, InkWorld, ReplayCache } from '@inkworld/runtime'
-import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
+import { model, endpoint, verifyAnonymousModel, verifyAnonymousTier } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' } } })
 const live = values.live === true
@@ -23,11 +23,15 @@ const provider = new ChatCompletionsProvider({
   endpoint, model, temperature: 0, maxTokens: 40,
   fetch: async (url, options) => {
     assert.equal(++attempts, 1)
+    assert.equal(url, endpoint)
+    assert.equal(new Headers(options.headers).has('authorization'), false)
+    assert.equal(JSON.parse(options.body).model, model)
     const start = performance.now()
     const res = live ? await fetch(url, options) : Response.json({
       choices: [{ message: { content: expected } }],
     })
     const raw = res.ok ? await res.clone().json() : {}
+    if (live && res.ok) verifyAnonymousTier(raw)
     request = {
       status: res.status, ms: performance.now() - start, servedBy: raw.model ?? null,
       tier: raw.user_tier ?? null, promptTokens: raw.usage?.prompt_tokens ?? null,

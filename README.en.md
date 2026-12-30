@@ -1,8 +1,8 @@
 # InkWorld Engine
 
-[中文](README.md) · [Integration skill](skill/SKILL.md) · [Examples](skill/examples/) · [Benchmarks](docs/performance.md) · [Architecture](docs/architecture.md#english)
+[中文](README.md) · [Integration skill](skill/SKILL.md) · [Examples](skill/examples/) · [Benchmarks](docs/performance.md) · [Architecture](docs/architecture.md#english) · [Changelog](CHANGELOG.md)
 
-[Website](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en) · [3-minute film](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#film) · [SDK 0.3.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#start)
+[Website](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en) · [3-minute film](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#film) · [SDK 0.4.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=en#start)
 
 **A TypeScript memory framework for interactive fiction, role-playing games and ensemble dialogue.** Bring your own interface and model. InkWorld preserves the story, chooses what goes into a prompt and shows why each memory made the cut.
 
@@ -51,7 +51,7 @@ try {
 
 ## Integrate with a host app
 
-1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and thirteen executable examples.
+1. Run `pnpm pack:sdk`. Copy the resulting `build/sdk/` folder outside this workspace, then run `npm install` and `npm start` there. The kit includes two local tarballs, an integration skill and fourteen executable examples.
 2. Install both tarballs together in your app. For Codex, copy the entire `inkworld-engine/` folder from the kit into your project's `.agents/skills/`. Try “Use $inkworld-engine to add persistent memory to this game. Verify the guard's viewpoint offline before connecting its model.” See the [starter guide](docs/starter.md).
 3. For a Chat Completions endpoint, start with [example 10](skill/examples/10-接入聊天模型.ts). Remove the mock `fetch`, supply a full HTTPS or loopback URL, a model name and an optional server-side API key. Set `extractionModel` for a separate summariser. Other adapters implement `complete` and `summarizeAndExtract`.
 
@@ -62,7 +62,7 @@ try {
 | [Core](packages/core/src) | Pure functions filter by time and perspective, reserve mandatory items, match keywords and aliases, assemble recent dialogue and layered summaries, then apply a token budget. Plans include selected items, reasons, omissions and usage. |
 | [Runtime](packages/runtime/src) | `Session` queues turns. `TurnRunner` coordinates model calls, rule checks, commits and compression. `SessionStore` updates snapshots incrementally. SQLite stores the transcript, memories, logs and field-level audit trail. |
 | [Harness](packages/harness/src) | A deterministic provider drives long sessions. Quality checks cover conflicting facts, provenance, recall and mandatory items. |
-| [Skill](skill/) | Guides a coding agent through integration with [thirteen examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
+| [Skill](skill/) | Guides a coding agent through integration with [fourteen examples](skill/examples/), including world-book imports, corrections, save branches and model wiring. |
 
 - **Interactive fiction** can fork a save with `await session.backupTo(newPath)` before a choice. Follow changes to facts and relationships on the timeline.
 - **Role-playing games** can scope beliefs on facts and relationships to a character. Dialogue, summaries, lore and pinned descriptions remain shared. Keep private information separate in the host.
@@ -95,21 +95,48 @@ For reproducible branch tests, create `new ReplayCache(provider, { accept })` pe
 
 For identical branches started together, opt in with `new ReplayCache(provider, { accept, coalesce: true })`. Each waiting branch checks its own rules after the first reply commits, then writes its own save. In [one free online test](docs/benchmarks/coalesce-online.json), eight simultaneous copies used one generation and all recorded the correct answer. See [example 13](skill/examples/13-并发复用相同分支.ts).
 
+Two choices at a crossroads need fresh replies. They can still share a summary when the exact same passage falls out of the recent history window. Enable this separately from replay.
+
+```ts
+import { ExtractionCache } from '@inkworld/runtime'
+
+// Two independent copies of the same user's save, with the same provider instance.
+const extractionCache = new ExtractionCache(provider)
+const east = await left.turn('Turn left', { extractionCache })
+const west = await right.turn('Turn right', { extractionCache })
+console.log(east.extractionSource, west.extractionSource)
+extractionCache.clear()
+```
+
+Reuse requires the same perspective and extraction inputs, a valid result and a successful commit. `extractionSource` is `'provider'` or `'cache'` after a successful write. A value of `null` means there was no extraction or it did not commit. See [example 14](skill/examples/14-不同选择共用旧文摘要.ts).
+
 ## Performance
 
-The latest [five-pair test of SDK 0.3.0 against the original](docs/benchmarks/paired-0.3.0.json) measured **184.422 s → 1.743 s (105.8×)** over 500 offline turns. Both builds used full logging and generated every reply, with replay disabled. Machine load affects results. A separate comparison with 0.2.0 matched all 3,510 context plans. See [architecture and save handling](docs/architecture.md#english).
+SDK 0.4.0 completed 500 offline turns in a median **2.103 seconds**, down from **218.781 seconds** on the original build. The ratio of medians was **104.1×**. Individual pairs ranged from 84.0× to 133.8×. Each build ran on an Apple M1 with Node 22.22.3, SQLite saves, full logging and deterministic generation on every turn. Both content caches were disabled. All prompts, final state, key events and 14,080 audit records matched.
 
-The film covers an earlier test on an Apple M1 running Node 22.22.3, with five alternating pairs of 500-turn offline runs. The median dropped from **101.342 s to 0.892 s**, a **113.6×** speedup. Prompt, final state, key event and audit digests matched across both builds. A [second set of five pairs](docs/benchmarks/paired-release.json) under different load measured **96.5×** with the same checksums. A separate test of 200 pure context assemblies ran **54.7×** faster in aggregate. These measurements cover local engine work. Network latency and model generation speed depend on your provider. See [raw results and reproduction steps](docs/performance.md).
+| Build and raw data | Original `9c40a6a` | Candidate | Ratio of medians |
+| --- | ---: | ---: | ---: |
+| [**0.4.0**](docs/benchmarks/paired-0.4.0.json) | 218.781 s | 2.103 s | 104.1× |
+| [0.3.0](docs/benchmarks/paired-0.3.0.json) | 184.422 s | 1.743 s | 105.8× |
+| [0.2.0](docs/benchmarks/paired-release.json) | 209.421 s | 2.171 s | 96.5× |
+| [Earlier film comparison](docs/benchmarks/paired-final.json) | 101.342 s | 0.892 s | 113.6× |
+
+Each row represents five independent pairs with alternating run order. Compare values within a row because system load changed between experiments. Timings exclude network and remote inference.
+
+- **Long saves**. In [four 5,000-turn pairs](docs/benchmarks/long-paired-0.4.0.json), median file size fell from 522.5 MiB to 110.6 MiB, **78.8% smaller** than SDK 0.3.0. Median runtime fell from 54.320 to 43.836 seconds. One pair was slower on the new build. All 142,001 audit rows, prompts and state digests matched.
+- **Free online model**. In a [branching trial](docs/benchmarks/fork-online.json), taking the left path, changing to the right path and repeating the left took **2, 1 and 0 calls**. Including the opening exchange, the service reported 365 / 1,538 cached input tokens (23.7%). In [25 separate prefix tests](docs/performance.md), every answer contained the expected term and the service reported 0 / 33,035 cached input tokens. Provider hits vary by request and routing. Replay timings cannot predict latency for new questions.
+
+[Raw data and reproduction](docs/performance.md) · [Upgrades and compatibility](CHANGELOG.md)
 
 Use `result.timings` to distinguish context, model, commit, compression and logging time. `usage` covers reply generation including successful regenerations. Extraction calls are separate. Estimates use cl100k_base and may differ from your provider's billing.
 
 ## Saves and upgrades
 
 - In long saves, `session.facts.query` returns 50 records per page by default. Start with `page: 1` and keep the filters fixed. Continue until you find the record or `page * pageSize >= total`. Finish reading before writing so pages do not shift.
-- Close and back up old saves before upgrading. Opening a v1 file migrates it to v2 in a transaction. File databases use WAL. Use `backupTo` with a fresh path for online copies, since copying the main file alone can miss pending writes.
+- Close and back up old saves before upgrading. Opening a v1 or v2 file in SDK 0.4.0 upgrades it to v3 in a transaction. Existing logs keep their original bytes. For use with SDK 0.2 or 0.3, create a separate copy with `await session.backupTo(newPath, { schemaVersion: 2 })`. File databases use WAL. Use `backupTo` with a fresh path for online copies, since copying the main file alone can miss pending writes.
 - Prefer one live session per save. Re-read state after `SESSION_CONFLICT`. Cancellation during generation leaves the dialogue uncommitted. Extraction failure after commit preserves the reply, so check the log before resending.
 - The Chat Completions adapter uses role-aware history. Existing custom providers keep `legacy` mode by default. Set `historyMode: 'chat'` to opt in. Keyed soft lore now requires a match unless `always` is set.
-- `inspect` and `log.query` decode events for you. Raw SQLite readers should call `decodeLogPayload(type, payload)` to expand compact omission lists. Summary logs can still contain private dialogue and memories.
+- `inspect` and `log.query` decode events for you. Raw SQLite readers should call `decodeLogPayload(type, payload)` to recover selected and omitted entries. Summary logs can still contain private dialogue and memories.
 
 ## Development
 

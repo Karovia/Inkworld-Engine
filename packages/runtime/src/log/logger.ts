@@ -50,6 +50,9 @@ export interface LoggerOptions {
 export class Logger {
   private readonly options: LoggerOptions
 
+  /** 关闭日志时无需构造诊断清单，警告仍写入。 */
+  get capturesContext(): boolean { return this.options.level !== 'off' }
+
   constructor(options: LoggerOptions) {
     this.options = options
   }

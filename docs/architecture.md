@@ -1,4 +1,4 @@
-# InkWorld Engine 0.3.0
+# InkWorld Engine 0.4.0
 
 [中文](#中文) · [English](#english) · [SDK](starter.md) · [Skill](../skill/SKILL.md) · [实测 / Measurements](performance.md)
 
@@ -51,7 +51,25 @@ flowchart TD
 | 比较剧情选项 | `previewMany` 与 `previewCacheStats()` | 每个会话默认保留 8 份计划。命中计划的正式回合仍会生成新回复，除非另行开启重放。 |
 | 复用服务端前缀 | `historyMode: 'prefix'`、可选 `promptCacheKey` 与 `usage.cacheHitRate` | 由服务决定是否命中。缺失计数时返回 `null`，明确报告未命中才会记录零。 |
 | 重复固定分支 | [示例 11](../skill/examples/11-校验后重放.ts) 的 `ReplayCache` 与同步 `accept` | 同一模型实例、轮次、视角和完整消息。缓存包含回复正文，默认 5 分钟、32 条、总计 1 MiB。更换用户、故事或模型配置时清空并更换实例。 |
-| 同时执行相同的独立分支 | [示例 13](../skill/examples/13-并发复用相同分支.ts) 的 `coalesce: true` | 等待原文提交后各自校验并写入。等待者的取消信号、超时和规则彼此独立。摘要仍按各自存档执行。 |
+| 同时执行相同的独立分支 | [示例 13](../skill/examples/13-并发复用相同分支.ts) 的 `coalesce: true` | 等待原文提交后各自校验并写入。等待者的取消信号、超时和规则彼此独立。默认各自生成摘要。 |
+| 不同选择共用过去 | [示例 14](../skill/examples/14-不同选择共用旧文摘要.ts) 给 `turn` 传入 `extractionCache`。 | 新回复各自生成。只有抽取输入完全一致的已提交旧文才有机会复用。 |
+
+[ExtractionCache](../packages/runtime/src/session/extraction-cache.ts) 和 [ReplayCache](../packages/runtime/src/session/replay-cache.ts) 互相独立。两个实例都保留内容，默认各自最多保留 32 条、1 MiB、5 分钟。只在一个用户、故事和模型配置内共享。退出、更换用户或改动模型时清空并更换实例。要求抽取器只依赖传入的请求，避免复用依赖时钟、随机数或外部状态的答案。
+
+摘要缓存比较视角、原文、来源摘要和顺序、实体名、覆盖边界及目标层级。不同摘要即使编号相同也会区分。引擎在首份存档成功写入后才允许发布结果，不复用带取代 ID、引用不符或被宿主 `accept` 拒绝的抽取。每份存档仍要校验事务版本、解析实体、核对引用并写入独立审计。命中表示获得可用的结果，不能保证最终提交一定成功。
+
+`result.extractionSource` 取值为 `'provider'`、`'cache'` 或 `null`。最后一种情况表示无需抽取或未成功提交。可用 `session.log.query({ type: 'warning' })` 核对原因。开启 `coalesce: true` 后，同一请求可等待首个分支提交。清空、并发键达到上限或首个结果无法共享时，等待失败只跳过本批抽取。保留原文，不自动补发请求。
+
+### 存档格式和兼容副本
+
+先在旧版本中关闭并备份存档。SDK 0.4.0 首次打开 v1、v2 文件时在事务内迁移到 v3，保留已有事件的原始内容。新生成的大型上下文日志按来源编码编号差值，并无损压缩入选项和淘汰清单。消息保留在外层，仍按完整日志保留窗口单独清理。用 `inspect`、`log.query`，或对 SQL 读取的数据调用 `decodeLogPayload(type, payload)`。压缩不能保护隐私。缓存和存档可能包含故事原文。
+
+```ts
+await session.backupTo('branch.db')                       // 完整 v3 副本
+await session.backupTo('branch-v2.db', { schemaVersion: 2 }) // SDK 0.2、0.3
+```
+
+[兼容备份](../packages/runtime/src/session/backup.ts) 只在临时副本内展开新格式。数据库和外键检查通过后才创建目标文件，已有文件不会被覆盖。转换期间请预留额外磁盘空间。日志表或版本表带有自定义触发器时，兼容导出会拒绝转换，普通备份仍可使用。请勿用旧 SDK 直接打开 v3 文件。
 
 ### 模型与故障处理
 
@@ -96,7 +114,25 @@ A session queues turns and backups. Use `turn` for one result, or call `startTur
 | Compare choices | `previewMany`, `previewCacheStats()` | Eight plans per session by default. A plan hit still generates a fresh reply unless replay is enabled. |
 | Improve provider prefix reuse | `historyMode: 'prefix'`, optional `promptCacheKey`, `usage.cacheHitRate` | The service decides whether to reuse work. Missing usable measurements give `null`. A reported miss gives zero. |
 | Repeat a fixed branch | [Example 11](../skill/examples/11-校验后重放.ts) uses `ReplayCache` with synchronous `accept`. | Same provider instance, sequence, perspective and full messages. Defaults are 5 minutes, 32 records and 1 MiB total text. Keep separate instances per user and story. Clear cached text on logout or model changes. |
-| Run identical copies together | [Example 13](../skill/examples/13-并发复用相同分支.ts) opts into `coalesce: true`. | Each waiting branch checks and commits its own copy once the first reply is saved. It has its own cancellation, timeout, rules and summary work. |
+| Run identical copies together | [Example 13](../skill/examples/13-并发复用相同分支.ts) opts into `coalesce: true`. | Each waiting branch checks and commits its own copy once the first reply is saved. Cancellation, timeouts and rules stay local. By default, each branch requests its own summary. |
+| Reuse the past across different choices | Pass `extractionCache` to `turn` as in [example 14](../skill/examples/14-不同选择共用旧文摘要.ts). | Each branch can generate its own reply while reusing the same extraction request. |
+
+[ExtractionCache](../packages/runtime/src/session/extraction-cache.ts) works independently of [ReplayCache](../packages/runtime/src/session/replay-cache.ts). Both keep content in memory. Each defaults to 32 entries, 1 MiB and five minutes. Scope each instance to one user, story and provider configuration. Clear and replace it on logout or configuration changes. Use a deterministic extractor whose answer depends only on its request.
+
+The extraction key covers perspective, source turns, ordered summaries, entity names, coverage and level. Matching IDs alone are insufficient. A result becomes available after the first save commits. Entries with supersession IDs, invalid quotes or a failed `accept` check are ineligible. Each branch still resolves entities, checks its own revision and citations and writes its own audit. A cache hit records a successful lookup. A conflicting edit can still prevent the commit.
+
+`result.extractionSource` is `'provider'` or `'cache'` after a write. A `null` value means there was no extraction or the write failed. Inspect `session.log.query({ type: 'warning' })` to distinguish failures. With `coalesce: true` identical extraction requests may wait for the first write. Clearing the cache, saturating concurrent keys or receiving an unshareable result can skip an extraction. Dialogue stays committed. No automatic retries are sent for waiters.
+
+### Save formats and compatible copies
+
+Close and back up old saves first. SDK 0.4.0 upgrades v1 and v2 files to v3 in a transaction. Existing event payloads stay intact. Large new context records use per-source ID deltas and lossless compression of selected and dropped items. Messages stay outside the compressed data for retention cleanup. Use `inspect`, `log.query` or `decodeLogPayload(type, payload)` when reading raw SQL. Treat these logs and caches as private story data.
+
+```ts
+await session.backupTo('branch.db')                         // v3
+await session.backupTo('branch-v2.db', { schemaVersion: 2 }) // SDK 0.2 and 0.3
+```
+
+A [compatible backup](../packages/runtime/src/session/backup.ts) converts only the temporary copy and verifies database integrity and foreign keys before creating the destination. It never overwrites files. Allow extra disk space during conversion. Custom triggers on the event log or version table prevent compatible export. Normal backups still work. Older SDKs require a v2 copy.
 
 ### Connect a model and handle failures
 

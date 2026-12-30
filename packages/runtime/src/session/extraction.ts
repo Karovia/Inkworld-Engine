@@ -87,6 +87,7 @@ export function persistExtraction(
   request: ExtractionRequest,
   context: WriteContext,
   logger: TurnJournal,
+  source: 'provider' | 'cache',
 ): void {
   validateExtraction(result, request)
   const atSeq = context.turnSeq
@@ -173,7 +174,9 @@ export function persistExtraction(
       }
     }
   }
-  logger.record(atSeq, 'extraction_completed', { appliedChanges: changes.map(change => change.op) })
+  logger.record(atSeq, 'extraction_completed', {
+    appliedChanges: changes.map(change => change.op), ...(source === 'cache' ? { source } : {}),
+  })
   if (conflicts > 0) logger.record(atSeq, 'conflict_resolved', { count: conflicts })
   logger.record(atSeq, 'memory_written', { written: changes.length })
 }

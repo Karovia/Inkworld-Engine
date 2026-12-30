@@ -1,8 +1,8 @@
 # InkWorld Engine
 
-[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md) · [架构指南](docs/architecture.md)
+[English](README.en.md) · [快速集成 Skill](skill/SKILL.md) · [中文指南](skill/references/zh-CN.md) · [性能与复现](docs/performance.md) · [架构指南](docs/architecture.md) · [版本记录](CHANGELOG.md)
 
-[发布页](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh) · [3 分钟介绍](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#film) · [SDK 0.3.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#start)
+[发布页](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh) · [3 分钟介绍](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#film) · [SDK 0.4.0 + Skill](https://inkworld-engine.superkarovia.chatgpt.site/?lang=zh#start)
 
 **给互动小说、角色扮演游戏和多角色对话用的 TypeScript 记忆框架。** 宿主负责界面和模型选择，InkWorld 记录故事、挑选当前需要的上下文，并解释每一条记忆为什么入选。
 
@@ -51,7 +51,7 @@ try {
 
 ## 接入你的应用
 
-1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十三个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
+1. 运行 `pnpm pack:sdk` 生成 `build/sdk/`，含两个本地安装包、Skill 和十四个示例。可把目录复制到仓库之外，执行 `npm install` 和 `npm start`。安装包无需发布到 npm。
 2. 在应用中同时安装两个 `.tgz`。将套件中的整个 `inkworld-engine/` 目录复制到项目的 `.agents/skills/`。可直接向 Codex 提出「用 $inkworld-engine 为这个游戏接入存档，先验证守卫的视角，再接入已有模型」。详见[套件说明](docs/starter.md)。
 3. 参照[示例 10](skill/examples/10-接入聊天模型.ts)，以 `ChatCompletionsProvider` 替换 `EchoProvider`。删除示例中的模拟 `fetch`，传入完整 HTTPS 或本机回环地址、模型名，以及服务端提供的可选密钥。可用 `extractionModel` 单独配置摘要模型。自定义适配器实现 `complete` 与 `summarizeAndExtract`。
 
@@ -62,7 +62,7 @@ try {
 | [Core](packages/core/src) | 纯函数按时间、视角过滤，保留必选项，匹配关键词与别名，组装近期原文和分层摘要，按 token 预算取舍。返回所选内容、命中原因、丢弃记录和用量。 |
 | [Runtime](packages/runtime/src) | `Session` 排队处理回合，`TurnRunner` 编排模型请求、规则检查、提交和压缩。`SessionStore` 增量维护快照，SQLite 负责原文、记忆、日志与字段审计。 |
 | [Harness](packages/harness/src) | 确定性长会话测试检查矛盾、引用、黄金召回与必选项。用固定种子的合成数据独立验证引擎行为。 |
-| [Skill](skill/) | 交给编程助手的接入流程和[十三个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
+| [Skill](skill/) | 交给编程助手的接入流程和[十四个可执行示例](skill/examples/)，包括世界书导入、纠错、分支存档和模型接入。 |
 
 - **互动小说**可以在关键选择前调用 `await session.backupTo(newPath)`，生成独立可打开的支线。用 `timeline` 追踪事实和关系的变化。
 - **角色扮演**可以给事实和关系标注认知主体，按视角召回。原文、摘要、世界书和钉住的描述仍然共享。宿主需要单独处理严格保密的剧情。
@@ -95,21 +95,48 @@ console.log(result.timings.compressionMs)
 
 多个独立存档要同时验证同一个选择时，可显式传入 `new ReplayCache(provider, { accept, coalesce: true })`。等待者在首个分支提交后重查规则，再各自保存。一次[免费在线测试](docs/benchmarks/coalesce-online.json)里，8 份存档共用 1 次生成，全部答对。这个优化只适用于相同分支。[示例 13](skill/examples/13-并发复用相同分支.ts) 展示了独立提交和请求计数。
 
+如果玩家从同一存档分别去东港和西城，两个回答应该各写一次。系统要是恰好需要总结同一段旧剧情，可以只做一次抽取。
+
+```ts
+import { ExtractionCache } from '@inkworld/runtime'
+
+// 同一用户、同一故事、同一模型配置共享。两份独立存档都从刚才的路口开始。
+const extractionCache = new ExtractionCache(provider)
+const east = await left.turn('向左走', { extractionCache })
+const west = await right.turn('向右走', { extractionCache })
+console.log(east.extractionSource, west.extractionSource)
+extractionCache.clear()
+```
+
+开启这个选项后，每个分支仍会单独生成新回复。只有视角和完整抽取请求相同、抽取内容通过校验且首份存档已提交时才会命中。`extractionSource` 为 `'provider'`、`'cache'` 或 `null`。最后一种表示本轮没有成功写入的抽取，可能尚未触发摘要，也可能发生过错误。见[示例 14](skill/examples/14-不同选择共用旧文摘要.ts)。
+
 ## 性能与边界
 
-[SDK 0.3.0 与原版的最近五组对照](docs/benchmarks/paired-0.3.0.json)用同一套 500 轮脚本测得 **184.422 秒 → 1.743 秒，105.8 倍**。两版都保留完整日志和每轮生成，未启用回复重放。不同负载下的结果见下文。长会话另行对照 0.2.0，3,510 份上下文计划逐项相同。[架构与存档升级](docs/architecture.md)。
+在 Apple M1、Node 22.22.3 上，[SDK 0.4.0](docs/benchmarks/paired-0.4.0.json) 完成 500 轮离线会话的中位耗时为 **2.103 秒**。原版为 **218.781 秒**，两者相差 **104.1 倍**，单组为 84.0 至 133.8 倍。计时包含引擎处理与 SQLite 存档。每轮调用确定性提供方，保留完整日志，两类内容缓存都关闭。500 轮提示词、最终状态、关键事件和 14,080 条审计记录的校验结果均一致。
 
-介绍短片引用了早先的测量。Apple M1、Node 22.22.3，两个版本交替运行五组，500 轮确定性离线会话中位耗时从 **101.342 秒降到 0.892 秒**，约 **113.6 倍**。逐轮提示词、最终状态、关键事件和 14,080 条审计记录的摘要一致。负载变化后，[发布版五组复测](docs/benchmarks/paired-release.json)得到 **96.5 倍**，结果校验摘要不变。另一个纯内核测试中，200 次组装总耗时约快 **54.7 倍**。这些数据衡量本地处理，远程推理、网络和模型出字速度需另测。[查看原始数据、计时范围及复现方法](docs/performance.md)。
+| 版本与原始数据 | 原版 `9c40a6a` | 优化版 | 中位耗时比 |
+| --- | ---: | ---: | ---: |
+| [**0.4.0**](docs/benchmarks/paired-0.4.0.json) | 218.781 s | 2.103 s | 104.1× |
+| [0.3.0](docs/benchmarks/paired-0.3.0.json) | 184.422 s | 1.743 s | 105.8× |
+| [0.2.0](docs/benchmarks/paired-release.json) | 209.421 s | 2.171 s | 96.5× |
+| [影片早期复测](docs/benchmarks/paired-final.json) | 101.342 s | 0.892 s | 113.6× |
+
+每行各自交替测试五组，机器负载不同。请在同一行内比较。表中耗时不含网络或远程模型推理。
+
+- **长存档**。[四组 5,000 轮对照](docs/benchmarks/long-paired-0.4.0.json)中，存档中位大小从 522.5 MiB 降至 110.6 MiB，比 0.3.0 小 **78.8%**。中位耗时从 54.320 秒降至 43.836 秒，其中一组新版更慢。142,001 条审计、提示词和状态校验一致。
+- **免费在线模型**。[分岔试验](docs/benchmarks/fork-online.json)中，首次走左路、改走右路、重走左路分别调用模型 **2、1、0 次**。计入开场问答，服务报告命中 365 / 1,538 个输入 token（23.7%）。另做的 [25 次前缀测试](docs/performance.md)均答中预期词，命中量为 0 / 33,035。服务端命中随请求和路由变化。重放速度也不能用于估计新问题的生成速度。
+
+[原始数据与复现方法](docs/performance.md) · [升级与兼容备份](CHANGELOG.md)
 
 `result.timings` 拆分上下文、模型、提交、压缩和日志耗时。`usage` 覆盖生成阶段，含违规重试的成功响应，摘要调用另计。分词采用 cl100k_base，其他模型的实际计费可能不同。
 
 ## 存档与升级
 
 - 在长存档里查找事实时，`session.facts.query` 默认每页返回 50 条。从 `page: 1` 开始，保持筛选条件不变，读到目标记录或 `page * pageSize >= total` 再结束。先完成查询再写入，以免翻页时跳过记录。
-- 升级前先用旧版本关闭存档并保留完整备份。首次打开 v1 存档会事务迁移到 v2。文件数据库启用 WAL，运行中使用 `backupTo`，目标必须是新路径。直接复制主文件可能遗漏尚未合并的写入。
+- 升级前先用旧版本关闭存档并保留完整备份。SDK 0.4.0 首次打开 v1 或 v2 存档时，会在事务内升级到 v3。原有日志保留原字节。需要给 SDK 0.2 或 0.3 继续使用时，执行 `await session.backupTo(newPath, { schemaVersion: 2 })` 创建独立的兼容副本。文件数据库启用 WAL，运行中使用 `backupTo`，目标必须是新路径。直接复制主文件可能遗漏尚未合并的写入。
 - 对同一文件优先复用一个会话。遇到 `SESSION_CONFLICT` 时重新读取状态。生成阶段取消不会写入新对话，提交后抽取失败则保留回复，先检查日志再决定如何补救。
 - Chat Completions 适配器默认将历史写为交替角色。已有自定义 provider 保留 `legacy` 模式，可用 `historyMode: 'chat'` 切换。软世界书条目设置关键词后按命中注入，常驻条目请显式设置 `always`。
-- 通过 `inspect` 或 `log.query` 获取解码后的事件。直接查询 SQLite 的调用方使用 `decodeLogPayload(type, payload)` 展开压缩的丢弃清单。即使只记摘要日志，存档也可能含原文和敏感信息。
+- 通过 `inspect` 或 `log.query` 获取解码后的事件。直接查询 SQLite 的调用方使用 `decodeLogPayload(type, payload)` 展开压缩的入选项和淘汰清单。即使只记摘要日志，存档也可能含原文和敏感信息。
 
 ## 开发
 

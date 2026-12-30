@@ -6,7 +6,7 @@
 
 - 在仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，再运行 `node --experimental-strip-types skill/examples/08-角色视角与预览.ts`。
 - 在下载的 SDK 套件中执行 `npm install`，再执行 `npm start`。这一步使用 EchoProvider，不会请求外部模型。
-- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.3.0.tgz ./inkworld-runtime-0.3.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
+- 在已有工程中，使用宿主包管理器一次性安装套件中的两个本地 tgz 文件。以 npm 为例，执行 `npm install ./inkworld-core-0.4.0.tgz ./inkworld-runtime-0.4.0.tgz`，按实际目录调整路径。将 `inkworld-engine` 文件夹放入宿主项目的 `.agents/skills/` 后，可用 `$inkworld-engine` 指定此技能。
 
 ## 从预览到真模型
 
@@ -31,6 +31,12 @@
 聊天适配器默认以 `prefix` 排列常驻内容，临时触发的设定和摘要随后进入系统消息，显式深度位置和聊天角色保留。需要严格保留原来各块顺序时选 `historyMode: 'chat'`。支持路由键的服务可选配 `promptCacheKey`，避免包含个人信息。通过 `result.usage.cachedPromptTokens` 和 `cacheHitRate` 查询服务端报告，null 表示没有可靠数据。
 
 [示例 11](../examples/11-校验后重放.ts) 演示显式重放。固定剧情的回归测试可以把同一用户、同一故事、同一模型实例的 `ReplayCache` 传给需要复用的回合，普通互动保持默认。用同步 `accept` 校验可复用的正文，查看 `replySource` 和 `replayCache.stats()`。正文缓存命中和模型输入 token 的命中率分开计算。退出或更换模型配置时调用 `clear()`。即使拒绝缓存，首次回答仍正常返回，宿主需要自行验证后再展示。
+
+[示例 14](../examples/14-不同选择共用旧文摘要.ts) 让两个选择各自生成新回复，只复用同一段旧文的摘要。对只依赖请求内容的抽取器，可为同一用户、故事和模型配置创建 `new ExtractionCache(provider)`。按需传给 `turn(input, { extractionCache })`。比较 `replySource` 和 `extractionSource`，核对摘要、引用和审计。玩家离开或配置变化时清空缓存。创意分支无需开启回复重放。
+
+## 旧存档
+
+SDK 0.4.0 打开 v1 或 v2 存档会升级到 v3。先在独立备份上验证。用 `await session.backupTo(newPath, { schemaVersion: 2 })` 给 SDK 0.2 或 0.3 创建兼容副本，再用目标版本验证。直接读取 SQLite 上下文事件时用 `decodeLogPayload(type, payload)` 解码。
 
 ## 常见问题
 

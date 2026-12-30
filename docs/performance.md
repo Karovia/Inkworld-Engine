@@ -2,6 +2,8 @@
 
 [中文介绍](../README.md) · [English overview](../README.en.md) · [Raw measurements](benchmarks/)
 
+[SDK 0.4.0](benchmarks/paired-0.4.0.json) measured **218.781 s → 2.103 s (104.1×)** over 500 offline turns. Each of five alternating pairs used a fresh save, a deterministic provider and full logging. The individual ratios ranged from 84.0× to 133.8×. These figures exclude network and remote generation. In a separate [free online run](benchmarks/fork-online.json), two different choices required two calls then one. An exact repeat used zero. See the [5,000-turn comparison](benchmarks/long-paired-0.4.0.json) for the storage and timing tradeoff.
+
 [SDK 0.3.0](benchmarks/paired-0.3.0.json) completed the 500-turn workload in **1.743 s**, down from **184.422 s (105.8×)** on an Apple M1. The five individual ratios ranged from 53.1× to 122.3×. The workload includes the engine loop and SQLite writes. A [separate online check](benchmarks/coalesce-online.json) used one model call across eight identical branches. The free service reported zero cached input tokens across 15 prefix tests. Fresh model latency still depends on the service.
 
 The introductory film shows [an earlier set of five alternating pairs](benchmarks/paired-final.json) at **101.342 s → 0.892 s (113.6×)**. The two builds, timing details and full retests follow below.
@@ -27,6 +29,41 @@ The introductory film shows [an earlier set of five alternating pairs](benchmark
 - 计时从创建临时存档之前开始，包括建表、原文提交、日志维护和关闭数据库时的 WAL 检查点。首次分词初始化单独列在 JSON 的 `initMs` 中。计时结束后才做哈希、完整性与质量检查。
 - 核对 500 份真实返回的 `plan.messages`、最终世界状态、关键事件的解码载荷和按字段排序的审计记录。新旧版本的三个 SHA-256 摘要相等。所有进程通过 SQLite 完整性、外键检查和四项质量门槛，未解决冲突、溯源断裂、误删必选项均为 0，黄金召回率 100%。发布候选额外校验了命中的别名以及真实丢弃集合。匹配仅覆盖此固定工作负载。
 - 优化包括增量会话快照、事务内原文和审计写入、部分索引定位待裁剪日志、无损压缩大型丢弃列表、共享别名扫描和精确的 cl100k_base 计数。保留 `synchronous=FULL`。时钟和空闲资源会影响结果，后台负载未做系统级隔离。
+
+### SDK 0.4.0 · df0d36e
+
+[最近五组 500 轮会话](benchmarks/paired-0.4.0.json)对照原版与 `df0d36e`。逐轮提示词、最终状态、关键事件、404 条事实、490 条摘要和 14,080 条字段审计的校验结果均与之前三轮对照一致。两类内容缓存都未启用。每个进程单轮 p95 的中位数从 1023.55 毫秒变为 7.78 毫秒。
+
+| 组 / Pair | 9c40a6a | df0d36e | 倍率 / Ratio |
+| ---: | ---: | ---: | ---: |
+| 1 | 218.781 s | 1.898 s | 115.3× |
+| 2 | 281.313 s | 2.103 s | 133.8× |
+| 3 | 216.222 s | 2.574 s | 84.0× |
+| 4 | 224.352 s | 2.293 s | 97.9× |
+| 5 | 178.249 s | 1.404 s | 127.0× |
+| **中位数 / Median** | **218.781 s** | **2.103 s** | **104.1×** |
+
+The original measurements retain the local commit ID in `commits.candidate`. Before the first push, the three unpublished commits were assigned a GitHub no-reply email. The public revision [df0d36e](https://github.com/Karovia/Inkworld-Engine/tree/df0d36e9cd7eba141bca9d5cf16e3f3ad8ab377c) and the measured revision share Git tree `127515c4089a5d459ced6f4021e53ebd64c4325b`. Run `git rev-parse 'df0d36e^{tree}'` to verify the published tree. The report records this mapping under `publishedCandidate`. All timings and checks are unchanged.
+
+原始记录保留了测试时的本地提交号。首次推送前改用了 GitHub 隐私邮箱，逐一核对了三个提交的 Git 文件树。公开版本文件完全一致，所有测量值照录。后续 5,000 轮对照和存档升级验证直接使用了公开提交号。
+
+#### 长存档与日志体积 / Long saves
+
+[两次 2,000 轮](benchmarks/long-session-0.4.0.json)用时 14.269 秒和 14.099 秒，56,726 条字段审计与上版一致。最初单独运行一次 5,000 轮时，[0.3.0](benchmarks/long-5000-0.3.0.json) 用时 46.029 秒，[0.4.0](benchmarks/long-5000-0.4.0.json) 用时 50.976 秒。为避免依据单组结果判断速度，又做了[四组交替测试](benchmarks/long-paired-0.4.0.json)。本表的基准为上一版 `d9c8673`。所有 5,000 轮记录均通过 SQLite 完整性和外键检查，142,001 条字段审计、所有输入和关键事件校验一致。未发现召回遗漏、未解冲突或断开的引用。
+
+| 组 / Pair | 0.3.0 | 0.4.0 | 0.3.0 ÷ 0.4.0 |
+| ---: | ---: | ---: | ---: |
+| 1 | 61.564 s | 41.061 s | 1.5× |
+| 2 | 39.328 s | 46.612 s | 0.8× |
+| 3 | 50.044 s | 37.041 s | 1.4× |
+| 4 | 58.596 s | 57.363 s | 1.0× |
+| **中位数 / Median** | **54.320 s** | **43.836 s** | **1.24×** |
+
+关闭 SQLite 后，5,000 轮存档文件的中位大小从 **522.5 MiB** 降至 **110.6 MiB**，减少 **78.8%**。单轮 p95 中位数从 23.52 毫秒变为 16.83 毫秒。存储收益来自对长决策清单的增量编码与无损压缩。编码和解码需要 CPU，耗时还受磁盘与系统负载影响。内部计时包含关库，后续独立的全量核验不计入时间。
+
+The four additional alternating 5,000-turn pairs compare SDK 0.3.0 with 0.4.0. Closed saves were 78.8% smaller. Engine time went from 54.320 to 43.836 seconds. Each build generated every reply with the same synthetic provider. All 142,001 audit rows and the state and prompt digests matched. The storage ratio measures file size. It cannot predict model speed.
+
+[格式 v1](benchmarks/upgrade-v1-v3.json) 和 [v2](benchmarks/upgrade-v2-v3.json) 的存档副本升级到 v3 后，旧记录、时间戳和审计保持一致。另取 18 轮都带有压缩记录的 v3 存档，导出兼容副本，分别用真实 [0.2.0](benchmarks/roundtrip-0.2.0.json) 和 [0.3.0](benchmarks/roundtrip-0.3.0.json) 安装包重开、续写、升级并再次续写。每次换版本都核对状态、解码日志和审计，原件未变。[兼容备份说明](architecture.md)。
 
 ### SDK 0.3.0 · fe6bd52
 
@@ -145,6 +182,21 @@ In one free online trial, `committed` returned the saved reply after 6.683 s. Th
 
 另用一份新编号的地方志做了[路由提示试验](benchmarks/routed.json)。在 prefix 模式下，五轮沿用相同的 `promptCacheKey`。5 题全部命中预期名词，5 次提交均复用了各自的预览计划。服务端上报 6,599 个输入 token，其中 0 个命中缓存，模型请求的中位耗时为 8.319 秒。该服务接受参数，无法据此确认它采用了此路由提示。
 
+### 0.4.0 在线复测 / Follow-up
+
+在一次分支实验中观察到真实输入缓存命中后，用新编号的雨港地方志[重做相同的 10 次提问](benchmarks/online-0.4.0.json)。使用 `node scripts/benchmark-online.mjs --live`，未指定路由提示。先完成 chat，再用相同的五道题和设定测 prefix。不同模式各自使用一份全新存档，未开启重放或抽取缓存。两组的五次选择都复用了预览计划，各自仍需生成五次。
+
+| 指标 / Metric | chat | prefix |
+| --- | ---: | ---: |
+| 答案含预期词 / Contains expected term | 5 / 5 | 5 / 5 |
+| 服务报告缓存量 / Cached input tokens | 0 / 6,609 | 0 / 6,609 |
+| 输入命中率 / Input hit rate | 0.0% | 0.0% |
+| 模型请求中位耗时 / Median request | 7.674 s | 7.351 s |
+
+两组共 10 个答案含有预期词。缓存命中只按服务端实际返回的字段统计。相同的消息前缀可能由不同服务器处理，提示词顺序也可能影响模型输出。这是一次小样本、固定执行顺序的记录，无法确定两种模式的普遍差距。
+
+The second run used a fresh fixture identifier with the same five questions. Every answer was generated online. Server-reported cached input is independent of local preview reuse. Since each mode had only five requests, always in the same group order, use the results to inspect this particular run. They do not establish a general speed gain or a guaranteed hit rate.
+
 ## 校验后重放分支
 
 `ReplayCache` 只在明确传入时启用。每个缓存绑定一个 provider 实例。使用者应按用户和故事分别创建实例，配置变更或退出时调用 `clear()`。在同一轮次、视角和消息序列上重用已提交的回复，会重查铁律，照常执行存档、日志和可能的摘要抽取。它只省去新的对话生成。普通剧情不传缓存即可获得新回答。
@@ -168,6 +220,32 @@ The optional replay cache stores complete replies in process memory, limited by 
 [示例 13](../skill/examples/13-并发复用相同分支.ts) 显式选择 `coalesce: true`，默认关闭。共享范围仅限同一进程内同一个缓存实例。请按用户、故事和模型实例隔离。每个等待者有独立的超时和取消信号，首个分支的摘要与日志不会阻塞其他副本。首个请求没有留下可用回复时，等待者收到 `REPLAY_UNAVAILABLE`。清空缓存会唤醒等待者并返回 `REPLAY_CLEARED`，不会取消已经发往模型的请求。不同并发键的上限也由 `capacity` 控制，达到上限后新键返回 `REPLAY_CAPACITY`。以上情况都不会替等待者自动补发。计数器 `waits` 包含已中止的等待，`pending` 是尚在生成的不同键数，`hits` 记录校验后读取缓存的次数。存档并发变更仍可能令最后一次提交失败。
 
 The optional `coalesce` setting let eight independent saves share one online generation. The group took 5.882 s including the original 5.859 s request. A ninth warm replay took 7.25 ms. The service reported zero cached input tokens. This single trial measures duplicate work avoided. It does not establish an improvement in model latency. The same cache instance must stay within a single user, story and provider. Each waiting branch rechecks the committed reply, applies its own timeout and can abort independently. Handle unavailable replies, cache clearing and capacity errors without automatically retrying the entire group.
+
+### 不同选择共用旧文 / Shared history
+
+在[免费在线试验](benchmarks/fork-online.json)中，夜班守卫收下了一盏蓝灯。开场发出一次提问，得到「蓝色」。从同一存档备份出三份，依次尝试以下选择。两个缓存分别校验目的地和摘要里的灯色，每个分支都写入独立的 SQLite 存档。对照摘要、事实和关系，确认没有把新选择写进过去。
+
+| 选择 / Choice | 回答 / Answer | 正文 / Reply | 旧文 / Extraction | 请求 / Calls | 本轮耗时，扣除主动等待 / Active time |
+| --- | --- | --- | --- | ---: | ---: |
+| 左路 / Left | 东港 | provider | provider | 2 | 17.727 s |
+| 右路 / Right | 西城 | provider | cache | 1 | 8.140 s |
+| 重走左路 / Repeat left | 东港 | replay | cache | 0 | 2.82 ms |
+
+这四次请求中，服务端报告命中 **365 / 1,538 个输入 token（23.7%）**。左路为 365 / 428，右路为 0 / 428。重走左路未发送请求，不计入服务端分母。之前的 15 次前缀测试为 0 / 19,817。测试时间、提示词与路由条件不同，无法将差异全部归因于 SDK。
+
+| 调用 / Request | 服务端命中 / Cached | 输入 / Prompt | 比例 / Share | 请求耗时 / HTTP |
+| --- | ---: | ---: | ---: | ---: |
+| 开场 / Opening | 0 | 366 | 0.0% | 7.824 s |
+| 左路 / Left | 365 | 428 | 85.3% | 8.687 s |
+| 摘要 / Extraction | 0 | 316 | 0.0% | 9.017 s |
+| 右路 / Right | 0 | 428 | 0.0% | 8.132 s |
+| **合计 / Total** | **365** | **1,538** | **23.7%** | — |
+
+The provider reported **365 / 1,538 cached input tokens (23.7%)** across these four requests. Left accounted for 365 / 428 and right for 0 / 428. A replay sends no prompt. The earlier 15 prefix tests reported 0 / 19,817. Differences in prompts, timing and routing prevent a causal comparison.
+
+一次初试因免费额度不足，在开场后中断，随后的一次检查也收到 HTTP 402。额度恢复后，一次开场回答把蓝灯说成了「红色」，脚本在创建分支前就停止了。[未完成记录](benchmarks/fork-incomplete.json)单独保留。完整试验重新从空存档开始，共发出四次匿名模型请求，均为 HTTP 200。每次额外请求前主动等 65 秒，结果中单列了 `cooldownMs`。计时包含各回合引擎与网络，排除备份、另开存档和事后校验。只测试了这个故事，完整重放不代表新内容的推理速度。
+
+The [fork test](benchmarks/fork-online.json) used a free anonymous route after the daily quota reset. The right turn generated a different answer and reused only the extraction from the shared history. Repeating the left turn replayed both validated results. Counts exclude the initial exchange. Times exclude the explicit cooldown. Earlier [incomplete attempts](benchmarks/fork-incomplete.json) include quota errors and an incorrect answer to the opening question. That answer never reached a branch. No local model, credentials or player saves were used.
 
 ## Reproduce · 复现
 
@@ -200,6 +278,14 @@ pnpm --dir ../inkworld-020 install --frozen-lockfile
 pnpm --dir ../inkworld-020 build
 node scripts/verify-upgrade.mjs --baseline ../inkworld-020
 node scripts/benchmark-history.mjs --baseline ../inkworld-020 --pairs 5
+node scripts/verify-roundtrip.mjs --previous ../inkworld-020/packages/runtime/dist/index.js
+
+git worktree add --detach ../inkworld-030 d9c8673d5a7a062400648ff639e882bf63a5f881
+pnpm --dir ../inkworld-030 install --frozen-lockfile
+pnpm --dir ../inkworld-030 build
+node scripts/verify-roundtrip.mjs --previous ../inkworld-030/packages/runtime/dist/index.js
+node scripts/verify-upgrade.mjs --baseline ../inkworld-030
+node scripts/benchmark-paired.mjs --baseline ../inkworld-030 --turns 5000 --pairs 4
 ```
 
 For a three-way comparison with the earlier batch implementation, use a second reference checkout.
@@ -224,4 +310,6 @@ node scripts/benchmark-stages.mjs
 node scripts/benchmark-stages.mjs --live
 node scripts/benchmark-coalesce.mjs
 node scripts/benchmark-coalesce.mjs --live
+node scripts/benchmark-fork.mjs
+node scripts/benchmark-fork.mjs --live
 ```

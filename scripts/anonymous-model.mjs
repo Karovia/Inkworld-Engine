@@ -11,3 +11,12 @@ export async function verifyAnonymousModel() {
     throw new Error('No anonymous model available. No prompt sent.')
   }
 }
+
+// Report a safe, actionable reason before the provider normalizes a failed fetch.
+// The packaged checks allow only one attempt per operation.
+export function verifyAnonymousTier(response) {
+  if (response?.user_tier === 'anonymous') return
+  const reason = 'Anonymous tier not confirmed. Stopping the benchmark.'
+  console.error(reason)
+  throw new Error(reason)
+}

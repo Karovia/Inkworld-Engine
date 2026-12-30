@@ -1,0 +1,55 @@
+{
+  "model": "openai-fast",
+  "endpoint": "https://text.pollinations.ai/openai",
+  "live": true,
+  "note": "Partial runs reconstructed from status, timing and assertion logs. A null tier means no tier was returned for an HTTP error. No failed attempt was included in completed-fork timing.",
+  "attempts": [
+    {
+      "attempt": 1,
+      "requests": [
+        {
+          "operation": "seed",
+          "status": 200,
+          "tier": "anonymous",
+          "elapsedMsRounded": 7804
+        },
+        {
+          "operation": "left",
+          "status": 402,
+          "tier": null,
+          "elapsedMsRounded": 826
+        }
+      ],
+      "completed": false,
+      "stopped": "HTTP 402"
+    },
+    {
+      "attempt": 2,
+      "requests": [
+        {
+          "operation": "seed",
+          "status": 402,
+          "tier": null,
+          "elapsedMsRounded": 517
+        }
+      ],
+      "completed": false,
+      "stopped": "HTTP 402 FREE_LIMIT"
+    },
+    {
+      "attempt": 3,
+      "requests": [
+        {
+          "operation": "seed",
+          "status": 200,
+          "tier": "anonymous",
+          "elapsedMsRounded": 7987
+        }
+      ],
+      "completed": false,
+      "stopped": "Unexpected seed answer. The test stopped before creating any branch.",
+      "expected": "蓝色",
+      "received": "红色"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "node": "v22.22.3",
+  "commits": {
+    "baseline": "9c40a6a3df4461aab439469901b60eccbc27fbbf",
+    "candidate": "df0d36e9cd7eba141bca9d5cf16e3f3ad8ab377c"
+  },
+  "schema": [
+    1,
+    3
+  ],
+  "before": {
+    "turns": 48,
+    "facts": 22,
+    "summaries": 24,
+    "auditRows": 729,
+    "events": 192,
+    "stateSha256": "add87c70287b957b285ad23eec077bfc61aa3c6a3d435e520567533f27e39d0f",
+    "auditSha256": "73dbbada03c3f2bb198830e002e41faedd87d9b5b5241b3d48a5e79afe26c056",
+    "logsSha256": "5efedb3d413c145812ec6f9db7802ae032da20637df6d0c7393be017a49c306d"
+  },
+  "after": {
+    "turns": 50,
+    "facts": 22,
+    "summaries": 25,
+    "auditRows": 745,
+    "events": 200,
+    "stateSha256": "38314c8217d654dd143a6d417b1ef51d7228bbe221d3eba54baf61bcb441cb2f",
+    "auditSha256": "6116dfb34a23a5e321d508deccbd0eb5796ff00b93789af628fc53eec4ab9181",
+    "logsSha256": "2a90b0c1cdabd8e8464e2b87d203fcf60d0d5669b2546bf4c845643069f75976"
+  },
+  "originalUnchanged": true,
+  "upgradePreservedStateLogsAndAudit": true,
+  "forkUnchanged": true,
+  "reopened": true
+}

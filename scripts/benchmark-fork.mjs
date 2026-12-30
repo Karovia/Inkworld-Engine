@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { DEFAULT_BUDGET, countTokens } from '@inkworld/core'
 import { ChatCompletionsProvider, ExtractionCache, InkWorld, ReplayCache } from '@inkworld/runtime'
-import { model, endpoint, verifyAnonymousModel } from './anonymous-model.mjs'
+import { model, endpoint, verifyAnonymousModel, verifyAnonymousTier } from './anonymous-model.mjs'
 
 const { values } = parseArgs({ options: { live: { type: 'boolean' } } })
 const live = values.live === true
@@ -54,7 +54,7 @@ const provider = new ChatCompletionsProvider({
     })
     if (live) {
       console.error(operation, res.status, raw.user_tier ?? 'n/a', Math.round(requests.at(-1).ms), 'ms')
-      if (res.ok) assert.equal(raw.user_tier, 'anonymous')
+      if (res.ok) verifyAnonymousTier(raw)
       else {
         const reason = await res.clone().json().catch(() => null)
         const code = reason?.error?.code ?? reason?.code
@@ -87,7 +87,9 @@ async function open(name) {
 try {
   const seed = await open('seed')
   const initial = await seed.turn(scene)
-  assert.equal(initial.reply.trim(), '蓝色')
+  if (initial.reply.trim() !== '蓝色') {
+    throw new Error('Incorrect opening answer. Stopped before creating branches or saving cache entries.')
+  }
   assert.equal(initial.extractionSource, null)
   const names = ['left', 'right', 'repeat']
   for (const name of names) await seed.backupTo(join(dir, name + '.db'))
@@ -102,7 +104,11 @@ try {
     const result = await branch.turn(choices[index], { replayCache, extractionCache })
     const elapsedMs = performance.now() - started
     const cooldownMs = requests.slice(count).reduce((sum, r) => sum + r.cooldownMs, 0)
-    assert.equal(result.reply.trim(), answers[index])
+    if (result.reply.trim() !== answers[index]) throw new Error(`Incorrect destination on ${name}. Trial stopped.`)
+    if (result.extractionSource !== (name === 'left' ? 'provider' : 'cache') ||
+        extractionCache.stats().size !== 1) {
+      throw new Error(`Expected a validated history extraction on ${name}. Trial stopped.`)
+    }
     const { summaries, facts, relations } = branch.export()
     const state = { summaries, facts, relations }
     if (original) assert.deepEqual(state, original)
@@ -121,13 +127,13 @@ try {
     samples, summary: original.summaries[0].content, facts: original.facts.length, relations: original.relations.length,
     replay: replayCache.stats(), extraction: extractionCache.stats(),
   }
-  console.log(JSON.stringify(report, null, 2))
   assert.equal(attempts, 4)
   assert.deepEqual(samples.map(s => [s.replySource, s.extractionSource, s.requests]), [
     ['provider', 'provider', 2], ['provider', 'cache', 1], ['replay', 'cache', 0],
   ])
   assert.equal(report.extraction.hits, 2)
   assert.equal(report.replay.hits, 1)
+  console.log(JSON.stringify(report, null, 2))
 } finally {
   replayCache.clear()
   extractionCache.clear()

@@ -1,0 +1,117 @@
+{
+  "live": true,
+  "model": "openai-fast",
+  "endpoint": "https://text.pollinations.ai/openai",
+  "edition": "218d0fdc",
+  "scene": "雨港记事 218d0fdc。夜班守卫收到了一盏蓝色的灯。灯光照亮港口石桥，岸边的船已经靠稳。天亮前守卫仍会保管那盏蓝色的灯。守卫手里的灯是什么颜色？只写颜色的两个汉字，不加标点。",
+  "choices": [
+    "路牌上写着「左路到东港，右路到西城」。旅人走了左路。目的地是哪座城？只写目的地的两个汉字，不加标点。",
+    "路牌上写着「左路到东港，右路到西城」。旅人走了右路。目的地是哪座城？只写目的地的两个汉字，不加标点。"
+  ],
+  "seedReply": "蓝色",
+  "requests": [
+    {
+      "operation": "seed",
+      "status": 200,
+      "cooldownMs": 0,
+      "ms": 7823.597041000001,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "promptTokens": 366,
+      "cachedPromptTokens": 0
+    },
+    {
+      "operation": "left",
+      "status": 200,
+      "cooldownMs": 65003.812000000005,
+      "ms": 8687.398667000001,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "promptTokens": 428,
+      "cachedPromptTokens": 365
+    },
+    {
+      "operation": "extract",
+      "status": 200,
+      "cooldownMs": 65004.20512500001,
+      "ms": 9017.416666999983,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "promptTokens": 316,
+      "cachedPromptTokens": 0
+    },
+    {
+      "operation": "right",
+      "status": 200,
+      "cooldownMs": 65004.04150000002,
+      "ms": 8132.306749999989,
+      "servedBy": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "tier": "anonymous",
+      "promptTokens": 428,
+      "cachedPromptTokens": 0
+    }
+  ],
+  "samples": [
+    {
+      "name": "left",
+      "reply": "东港",
+      "replySource": "provider",
+      "extractionSource": "provider",
+      "requests": 2,
+      "elapsedMs": 147735.31437500002,
+      "cooldownMs": 130008.01712500001,
+      "excludingCooldownMs": 17727.297250000003
+    },
+    {
+      "name": "right",
+      "reply": "西城",
+      "replySource": "provider",
+      "extractionSource": "cache",
+      "requests": 1,
+      "elapsedMs": 73143.64229199997,
+      "cooldownMs": 65004.04150000002,
+      "excludingCooldownMs": 8139.600791999954
+    },
+    {
+      "name": "repeat",
+      "reply": "东港",
+      "replySource": "replay",
+      "extractionSource": "cache",
+      "requests": 0,
+      "elapsedMs": 2.8210000000253785,
+      "cooldownMs": 0,
+      "excludingCooldownMs": 2.8210000000253785
+    }
+  ],
+  "summary": "雨港记事 218d0fdc。夜班守卫收到了一盏蓝色的灯。灯光照亮港口石桥，岸边的船已经靠稳。天亮前守卫仍会保管那盏蓝色的灯。",
+  "facts": 0,
+  "relations": 0,
+  "replay": {
+    "size": 2,
+    "bytes": 12,
+    "capacity": 32,
+    "maxBytes": 1048576,
+    "ttlMs": 300000,
+    "hits": 1,
+    "misses": 2,
+    "evictions": 0,
+    "expired": 0,
+    "rejected": 0,
+    "pending": 0,
+    "waits": 0
+  },
+  "extraction": {
+    "size": 1,
+    "bytes": 302,
+    "capacity": 32,
+    "maxBytes": 1048576,
+    "ttlMs": 300000,
+    "hits": 2,
+    "misses": 1,
+    "evictions": 0,
+    "expired": 0,
+    "rejected": 0,
+    "pending": 0,
+    "waits": 0
+  }
+}

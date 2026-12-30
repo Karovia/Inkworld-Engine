@@ -22,9 +22,9 @@ const stub = Buffer.from(`
   })
 `).toString('base64')
 
-function run(script: string, live = false) {
+function run(script: string, live = false, network = stub) {
   const result = spawnSync(process.execPath, [
-    '--import', 'data:text/javascript;base64,' + stub,
+    '--import', 'data:text/javascript;base64,' + network,
     'scripts/benchmark-' + script + '.mjs', ...(live ? ['--live'] : []),
   ], { encoding: 'utf8', timeout: 15_000 })
   if (result.error) throw result.error
@@ -37,6 +37,49 @@ describe('匿名在线试验的网络边界', () => {
     const result = run(script, true)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('No anonymous model available. No prompt sent.')
+  }, 20_000)
+
+  // 回归匿名模型实测中出现的两类失败。只模拟第一次请求，永远不访问外网。
+  it.each([
+    ['wrong-answer', 'Incorrect opening answer'],
+    ['quota', 'HTTP 402'],
+    ['tier-mismatch', 'Anonymous tier not confirmed.'],
+  ])('分岔遇到 %s 时只发一次请求，不展示成功报告', (mode, expectedError) => {
+    const network = Buffer.from(`
+      import assert from 'node:assert/strict'
+      let catalogs = 0
+      let prompts = 0
+      globalThis.fetch = async (url, init) => {
+        assert.equal(init.redirect, 'error')
+        if (url === 'https://text.pollinations.ai/models') {
+          assert.equal(++catalogs, 1)
+          return Response.json([{ name: 'openai-fast', tier: 'anonymous' }])
+        }
+        assert.equal(url, 'https://text.pollinations.ai/openai')
+        assert.equal(++prompts, 1)
+        assert.equal(new Headers(init.headers).has('authorization'), false)
+        const body = JSON.parse(init.body)
+        assert.equal(body.model, 'openai-fast')
+        assert.equal(body.messages.length, 1)
+        assert.match(body.messages[0].content, /蓝色的灯/)
+        if ('${mode}' === 'quota') {
+          return Response.json({ error: { code: 'FREE_LIMIT' } }, { status: 402 })
+        }
+        return Response.json({
+          user_tier: '${mode}' === 'tier-mismatch' ? 'other' : 'anonymous',
+          choices: [{ message: { content: '红色' } }],
+        })
+      }
+      process.on('exit', () => {
+        assert.equal(catalogs, 1)
+        assert.equal(prompts, 1)
+        console.error('Network boundary checked')
+      })
+    `).toString('base64')
+    const result = run('fork', true, network)
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain(expectedError)
   }, 20_000)
 
   it('随套件交付的并发检查默认不联网，明确区分同时等待和稍后重放', () => {

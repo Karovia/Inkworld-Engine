@@ -1,0 +1,35 @@
+{
+  "node": "v22.22.3",
+  "schema": [
+    3,
+    2,
+    3
+  ],
+  "packed": 18,
+  "before": {
+    "turns": 36,
+    "events": 132,
+    "auditRows": 1529,
+    "state": "d62d3074c5441c3e0c5b2664a5b2754bb3407f6192498a517f697e04f1e18f29",
+    "history": "4d9ce61ad569ef34a8a77509ccf28ca0c7a2a85a539bf8be069109a912193ba1",
+    "audit": "f550a06d0b66acc37af3b0fb92e4dbf607f1614d9733ce0802ea03128252619d"
+  },
+  "after": {
+    "turns": 38,
+    "events": 140,
+    "auditRows": 1545,
+    "state": "dc36f15b62b5baf24b1c15d4301e887ab106cd5691d87df41e80529ac28027a4",
+    "history": "aedf1f7b54a918abc8dc92b542bc84e9f3f9e42f9cd960882f2f1849834b623e",
+    "audit": "8cbcd7e1fafd9f8afeebf95cde4ff0783dcfeac418950b960e6c5686a5cc57db"
+  },
+  "continued": {
+    "turns": 40,
+    "events": 148,
+    "auditRows": 1576,
+    "state": "e99c7fbb36bb6ee0be7adb62ca43ac700da1a2c7244c2ba52854e51e816d5da0",
+    "history": "e89886970536a840b92c1cdcc9568d1f8350961483e90a2cc3a4f6de16d98273",
+    "audit": "cdede37e6659cb7d3813b88004f94db174ff9663ef3794233a6b76d2810a5d9b"
+  },
+  "originalUnchanged": true,
+  "checkpointsMatched": true
+}
